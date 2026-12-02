@@ -7119,6 +7119,19 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
     const { error } = await supabase.from("mariana_leads").update(patch).eq("id", lead.id);
     if (error) { setErro(error.message); carregar(); }
   };
+  // Ver Retorno: cada clique em "Cobrar retorno" grava a data (no máximo 1 por dia, regra no banco:
+  // lead_cobrar_retorno). O cartão mostra "1º retorno cobrado dia…", "2º…".
+  const registrarCobranca = async (lead) => {
+    const { data, error } = await supabase.rpc("lead_cobrar_retorno", { p_id: lead.id });
+    if (error) { setErro(error.message); return; }
+    if (!Array.isArray(data)) return; // sem resposta: não apaga da tela as cobranças que já estão lá
+    const lista = data;
+    setMariana(ls => ls.map(x => x.id === lead.id ? { ...x, retorno_cobrado_em: lista, ultimo_contato_em: new Date().toISOString() } : x));
+  };
+  // Todas as cobranças deste lead. Não filtra pela data do orçamento: editar o orçamento regrava a data
+  // dele e as cobranças anteriores sumiriam. Cliente que volta com o lead ainda aberto é a mesma negociação.
+  const cobrancasDoLead = (lead) => (Array.isArray(lead.retorno_cobrado_em) ? lead.retorno_cobrado_em : [])
+    .map(t => Date.parse(t)).filter(t => !Number.isNaN(t)).sort((a, b) => a - b);
   // Desfazer: devolve os campos de etapa do lead exatamente como estavam (foto tirada antes da ação)
   const restaurarLead = async (snap) => {
     const patch = {
@@ -7751,6 +7764,20 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
                   >📌{l.fixado ? " Fixado" : ""}</button>
                 </div>
               </div>
+              {emRetorno && u?.ts && (() => {
+                const cobr = cobrancasDoLead(l);
+                const dia = (t) => new Date(t).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" });
+                const quando = (t) => { const d = diasCalendario(t); return d === 0 ? "hoje" : d === 1 ? "ontem" : `há ${d} dias`; };
+                return (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 3, margin: "0 0 10px", paddingLeft: 10, borderLeft: `2px solid ${cobr.length ? COLORS.success + "88" : COLORS.border}`, fontSize: 12.5, color: COLORS.textMuted, fontVariantNumeric: "tabular-nums" }}>
+                    <span>📋 Orçado dia {dia(u.ts)}</span>
+                    {cobr.map((t, i) => (
+                      <span key={t}>📲 Cobrado {i + 1}º retorno dia {dia(t)} <span style={{ color: COLORS.textDim }}>· {quando(t)}</span></span>
+                    ))}
+                    {!cobr.length && <span style={{ color: COLORS.textDim }}>Nenhum retorno cobrado ainda</span>}
+                  </div>
+                );
+              })()}
               <div style={{ fontSize: 17, fontWeight: 700, color: COLORS.text }}>{(() => {
                 const n = (l.nome || "").trim();
                 if (n && !/^(sem nome|não informado|nao informado)$/i.test(n)) return n;
@@ -7860,6 +7887,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
                     rel={webDireto ? undefined : "noopener noreferrer"}
                     onClick={() => {
                       // setTimeout: deixa o navegador abrir o link ANTES do card mudar de aba (o link pode sumir no meio do clique)
+                      if (emRetorno) setTimeout(() => registrarCobranca(l), 0); // grava a data da cobrança
                       if (cur === "pendente") {
                         // Etapa 1 → 2 (com "Desfazer"). Na etapa 3 o lead não muda de aba: só registra que foi atendido.
                         setTimeout(() => (emRetorno ? setStatus(l, "atendido") : atenderLead(l)), 0);
