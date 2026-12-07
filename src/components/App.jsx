@@ -9967,7 +9967,7 @@ function MetaDashboard({ d, per, isMobile, aoEscolher, mesAberto }) {
   const passo = isMobile ? 90 : Math.max(90, Math.round(760 / Math.max(1, ser.length))); // computador: ocupa a largura toda
   const W = passo * ser.length, H = 150, base = 116, alt = 92, bw = 22;
   const meses = (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: isMobile ? W * 0.85 : 0, height: isMobile ? 150 : 170, display: "block" }} role="img" aria-label={"Meta e lucro por mês: " + ser.map(m => `${m.lab} Meta ${fmtMoney(m.gasto)}, lucro ${fmtMoney(m.lucro)}`).join("; ")}>
+    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: isMobile ? W : 0, height: isMobile ? 150 : 170, display: "block" }} role="img" aria-label={"Meta e lucro por mês: " + ser.map(m => `${m.lab} Meta ${fmtMoney(m.gasto)}, lucro ${fmtMoney(m.lucro)}`).join("; ")}>
       <line x1="0" x2={W} y1={base} y2={base} stroke="#2A2A31" />
       {ser.map((m, i) => {
         const cx = i * passo + passo / 2, sel = iSel === i;
@@ -9982,7 +9982,7 @@ function MetaDashboard({ d, per, isMobile, aoEscolher, mesAberto }) {
             <rect x={cx + 2} y={base - hl} width={bw} height={hl} rx={3} fill={LUCRO} opacity={iSel == null || sel ? 1 : 0.5} />
             <text x={cx} y={base - Math.max(hg, hl) - 6} textAnchor="middle" fill={ret != null && ret < 1 ? MD.vermelho : "#FFFFFF"} style={{ font: "800 11px 'DM Sans', sans-serif" }}>{ret != null ? `${r2(ret)}×` : "—"}</text>
             <text x={cx} y={base + 16} textAnchor="middle" fill={sel ? MD.ouro : COLORS.textMuted} style={{ font: `${sel ? 800 : 600} 12px 'DM Sans', sans-serif` }}>{m.lab}</text>
-            <text x={cx} y={base + 29} textAnchor="middle" fill={COLORS.textDim} style={{ font: "500 9.5px 'DM Sans', sans-serif" }}>{fmtMoney(m.lucro).replace(",00", "")}</text>
+            <text x={cx} y={base + 30} textAnchor="middle" fill={COLORS.textDim} style={{ font: "500 11px 'DM Sans', sans-serif" }}>{fmtMoney(m.lucro).replace(",00", "")}</text>
           </g>
         );
       })}
@@ -10060,7 +10060,7 @@ function MetaDashboard({ d, per, isMobile, aoEscolher, mesAberto }) {
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
                   <div>
                     <div style={{ fontSize: 17, fontWeight: 800, color: COLORS.white }}>{v.nome}</div>
-                    <div style={{ fontSize: 12, color: COLORS.textDim }}>{v.leads} lead{v.leads === 1 ? "" : "s"} ({pctBR(parte)} dos leads → {pctBR(parte)} do Meta) · {v.nVendas} venda{v.nVendas === 1 ? "" : "s"} entregue{v.nVendas === 1 ? "" : "s"}</div>
+                    <div style={{ fontSize: 12, color: COLORS.textDim }}>{v.leads} lead{v.leads === 1 ? "" : "s"} ({pctBR(parte)} dos leads{d.mSel ? ` → ${pctBR(parte)} do Meta` : ""}) · {v.nVendas} venda{v.nVendas === 1 ? "" : "s"} entregue{v.nVendas === 1 ? "" : "s"}</div>
                   </div>
                   <div style={{ textAlign: "right" }}>
                     <div style={{ fontSize: 20, fontWeight: 800, color: ret == null ? COLORS.textDim : ret >= 1 ? MD.ouro : MD.vermelho, fontVariantNumeric: "tabular-nums" }}>{ret == null ? "—" : `R$ ${r2(ret)}`}</div>
@@ -10076,7 +10076,7 @@ function MetaDashboard({ d, per, isMobile, aoEscolher, mesAberto }) {
           })}
         </div>
         {d.semV > 0 && <div style={{ fontSize: 11.5, color: COLORS.textMuted, marginTop: 10 }}>Gasto do Meta sem vendedor (lead sem consultor ou de outro): {fmtMoney(d.semV)}</div>}
-        <div style={{ fontSize: 11.5, color: COLORS.textDim, marginTop: 8 }}>Como dividimos o Meta: cada vendedor fica com a mesma parte do gasto que ele recebeu de leads da Mariana no mês. Lucro = vendas entregues dele no período (coluna Lucro da ADM).</div>
+        <div style={{ fontSize: 11.5, color: COLORS.textDim, marginTop: 8 }}>Como dividimos o Meta: em cada mês, cada vendedor fica com a mesma parte do gasto que ele recebeu de leads da Mariana (no "desde o início", soma mês a mês). Lucro = vendas entregues dele no período (coluna Lucro da ADM).</div>
       </div>
     </div>
   );
