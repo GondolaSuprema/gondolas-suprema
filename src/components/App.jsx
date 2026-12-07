@@ -10223,7 +10223,6 @@ function PainelPage({ user, irPara }) {
     { key: "gondola", nome: "Gôndolas", cor: "#3B82F6" },
     { key: "mpp", nome: "Mini Porta Palete", cor: "#F5A623" },
   ];
-  const vistaOk = vista3D;
   const dados3D = {
     produtos: serie.map(s => ({ lab: s.lab, a: s.a, gondola: s.gondola, mpp: s.mpp })),
     linhas: LINHAS_PROD,
@@ -10239,7 +10238,7 @@ function PainelPage({ user, irPara }) {
     meses: "Faturamento mês a mês: " + serie.map(s => `${s.lab} ${fmtMoney(s.y)}`).join(", "),
     funil: "Funil de leads: " + funil.map(f => `${f.nm} ${f.v}`).join(", "),
     vendedores: "Faturamento por vendedor: " + porVendedor.map(v => `${v.nome} ${fmtMoney(v.valor)} de ${fmtMoney(v.meta)} de meta`).join("; "),
-  })[vistaOk];
+  })[vista3D];
   const milhar = (v) => v >= 999500 ? decimal(v / 1e6) + " mi" : v >= 9950 ? Math.round(v / 1000) + "k" : v >= 1000 ? decimal(v / 1000) + "k" : String(Math.round(v));
   // Grade dos meses sem fileira pela metade: até 8 numa linha (3 no celular, últimos 6), senão 2 linhas iguais.
   const gradeMeses = isMobile ? serie.slice(-6) : (serie.length > 8 && serie.length % 2 ? serie.slice(1) : serie);
@@ -10433,10 +10432,10 @@ function PainelPage({ user, irPara }) {
           </div>
 
           <div className="p3d-entrar" style={{ ...cardPalco, animationDelay: "120ms" }}>
-            <Arena3D vista={vistaOk} aoTrocarVista={setVista3D} dados={dados3D} aria={aria3D} isMobile={isMobile} cabecalho={(
+            <Arena3D vista={vista3D} aoTrocarVista={setVista3D} dados={dados3D} aria={aria3D} isMobile={isMobile} cabecalho={(
               <div style={{ margin: "4px 0 10px" }}>
-                <h2 style={h2}>{ARENA_TITULOS[vistaOk]}</h2>
-                <p style={{ ...capS, margin: "0 0 8px" }}>{ARENA_LEGENDA[vistaOk](MES_NOMES[mes], ano, isMobile)}</p>
+                <h2 style={h2}>{ARENA_TITULOS[vista3D]}</h2>
+                <p style={{ ...capS, margin: "0 0 8px" }}>{ARENA_LEGENDA[vista3D](MES_NOMES[mes], ano, isMobile)}</p>
                 {vista3D === "consultores" && legenda(SERIES_LEAD)}
                 {vista3D === "produtos" && legenda(LINHAS_PROD)}
               </div>
@@ -10572,7 +10571,8 @@ function PainelPage({ user, irPara }) {
                   <Arena3D vista="metaTotal" aoTrocarVista={() => {}} vistas={[]} dados={{ metaTotal: { gasto: metaCalc.gasto, receita: metaCalc.receita, lucro: metaCalc.lucro } }} isMobile={isMobile}
                     aria={`Meta × receita × lucro, ${per}: gasto ${fmtMoney(metaCalc.gasto)}, receita ${fmtMoney(metaCalc.receita)}, lucro ${fmtMoney(metaCalc.lucro)}`}
                     cabecalho={cab("Meta × receita × lucro", `Tudo o que foi gasto no Meta perto do que entrou de receita e de lucro · ${per}`)} legendaCheia={<div style={{ margin: "2px 0 8px" }}>{leg}</div>} />
-                  {metaCalc.semGasto ? <p style={{ ...capS, margin: "12px 0 0" }}>Ainda sem o gasto do Meta gravado para este mês.</p> : (
+                  {metaCalc.semGasto && <p style={{ ...capS, margin: "12px 0 0", color: COLORS.textMuted }}>Ainda sem o gasto do Meta gravado para este mês (ele é atualizado toda sexta).</p>}
+                  {(
                     <div style={{ display: "grid", gridTemplateColumns: `repeat(${isMobile ? 1 : 3}, minmax(0, 1fr))`, gap: 10, marginTop: 14 }}>
                       {[
                         ["Gasto no Meta", metaCalc.gasto, "#60A5FA", "o que foi investido em anúncio"],
@@ -10587,7 +10587,7 @@ function PainelPage({ user, irPara }) {
                       ))}
                     </div>
                   )}
-                  <p style={{ ...capS, margin: "10px 0 0" }}>Receita e lucro de todas as vendas entregues no período (o mesmo "Total vendido" do Painel), de qualquer canal: nem toda venda veio do Meta. Lucro = coluna Lucro da aba ADM.</p>
+                  <p style={{ ...capS, margin: "10px 0 0" }}>Receita e lucro de todas as vendas entregues no período (o mesmo "Total vendido" do Painel), de qualquer canal: nem toda venda veio do Meta. Lucro = coluna Lucro da aba ADM.{metaPer === "mes" && mesStr(ano, mes) === mesStr(_hoje.getFullYear(), _hoje.getMonth()) ? " Mês em andamento: o gasto vai só até a última atualização." : ""}</p>
                 </div>
 
                 <div className="p3d-entrar" style={{ ...cardPalco }}>
@@ -10605,7 +10605,7 @@ function PainelPage({ user, irPara }) {
                       </CartaoTilt>
                     ))}
                   </div>
-                  {metaCalc.semV > 0 && <p style={{ ...capS, margin: "10px 0 0", color: COLORS.textMuted }}>Gasto sem vendedor (mês sem nenhum lead): {fmtMoney(metaCalc.semV)}</p>}
+                  {metaCalc.semV > 0 && <p style={{ ...capS, margin: "10px 0 0", color: COLORS.textMuted }}>Gasto não atribuído (leads sem consultor, de outro consultor ou mês sem leads): {fmtMoney(metaCalc.semV)}</p>}
                   <p style={{ ...capS, margin: "10px 0 0" }}>Estimativa: o gasto de cada mês é dividido entre os vendedores na proporção dos leads que cada um recebeu da Mariana. Receita e lucro são de todas as vendas entregues dele no período, de qualquer canal.</p>
                 </div>
               </div>
