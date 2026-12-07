@@ -9925,193 +9925,158 @@ function AnelMeta({ pct, marca, tam = 170 }) {
 // 📣 Painel do Meta (Painel, só admin) — layout de "torre de controle" nas cores da Gôndolas (preto, grafite,
 // dourado, branco). Mesma escala dentro de cada gráfico; nunca dois eixos. Números em branco/dourado, rótulos em cinza.
 const MD = { ouro: "#F5A623", ouroClaro: "#FFD27A", bronze: "#B9791A", prata: "#C9CBD3", verde: "#34D399", vermelho: "#F87171" };
-const MD_SERIES = [
-  { k: "gasto", nome: "Gasto no Meta", cor: MD.prata },
-  { k: "receita", nome: "Receita", cor: MD.ouro },
-  { k: "lucro", nome: "Lucro", cor: MD.verde },
-];
-function mdReais(v) { const n = Number(v) || 0; const a = Math.abs(n); const sinal = n < 0 ? "-" : ""; if (a >= 999500) return `${sinal}R$ ${(a / 1e6).toFixed(1).replace(".", ",")} mi`; if (a >= 1000) return `${sinal}R$ ${(a / 1000).toFixed(a >= 99950 ? 0 : 1).replace(".", ",").replace(/,0$/, "")} mil`; return `${sinal}R$ ${Math.round(a)}`; }
-function mdDec(v) { const n = Number(v) || 0; return (Math.abs(n) > 0 && Math.abs(n) < 1 ? n.toFixed(2) : n.toFixed(1)).replace(".", ","); } // abaixo de 1 mostra 2 casas (0,97 não vira 1,0)
-function MdIcone({ tipo }) {
-  const p = { fill: "none", stroke: "#17120A", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" };
-  return (
-    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-      {tipo === "gasto" && <><path {...p} d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z" /><path {...p} d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12" /></>}
-      {tipo === "receita" && <><ellipse {...p} cx="12" cy="6" rx="7" ry="3" /><path {...p} d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" /></>}
-      {tipo === "lucro" && <><path {...p} d="M3 17l6-6 4 4 8-8" /><path {...p} d="M15 7h6v6" /></>}
-    </svg>
-  );
-}
 // minibarras de uma série (mês selecionado aceso)
-function MdMini({ valores, cor, aceso, alto = 40 }) {
-  const n = valores.length, max = Math.max(1, ...valores.map(v => Math.max(0, v)));
-  return (
-    <svg viewBox={`0 0 ${n * 10} ${alto}`} preserveAspectRatio="none" style={{ width: "100%", height: alto, display: "block" }} aria-hidden="true">
-      {valores.map((v, i) => { const h = Math.max(1.5, (Math.max(0, v) / max) * (alto - 2)); return <rect key={i} x={i * 10 + 1.5} y={alto - h} width={7} height={h} rx={1.5} fill={cor} opacity={aceso == null || aceso === i ? 1 : 0.35} />; })}
-    </svg>
-  );
-}
 function MetaDashboard({ d, per, isMobile, aoEscolher, mesAberto }) {
-  const tile = { background: "linear-gradient(180deg, #1C1C22, #131317)", border: "1px solid #2A2A31", borderRadius: 14, boxShadow: "0 0 0 1px rgba(245,166,35,.10), 0 10px 30px rgba(0,0,0,.35)", padding: isMobile ? "14px 14px" : "16px 18px", fontFamily: "'DM Sans', sans-serif", minWidth: 0 };
-  const titulo = (forte, fraco) => <div style={{ fontSize: 15, color: COLORS.text, marginBottom: 10 }}><b>{forte}</b>{fraco ? <span style={{ color: COLORS.textMuted, fontWeight: 400 }}> {fraco}</span> : null}</div>;
-  const iAchado = d.mSel ? d.serie.findIndex(x => x.mes === d.mSel) : -1;
-  const iSel = iAchado >= 0 ? iAchado : null;
-  const semGastoMeta = d.semGasto || !(d.gasto > 0); // sem gasto gravado: o medidor não pode dizer "100% sobrou"
-  const sobra = semGastoMeta ? 0 : d.lucro > 0 ? Math.max(0, Math.min(1, (d.lucro - d.gasto) / d.lucro)) : 0;
-  const porReal = d.gasto ? d.lucro / d.gasto : null;
-  const varia = (k) => {
-    if (!d.ant || !d.ant[k]) return null;
-    const x = (d[k] - d.ant[k]) / Math.abs(d.ant[k]);
-    return <span style={{ fontSize: 12, fontWeight: 700, color: k === "gasto" ? COLORS.textMuted : (x >= 0 ? MD.verde : MD.vermelho) }}>{x >= 0 ? "▲" : "▼"} {Math.abs(x * 100).toFixed(0)}% <span style={{ color: COLORS.textDim, fontWeight: 500 }}>vs {d.ant.lab}</span></span>;
-  };
-  // medidor semicircular
-  const R = 74, C = Math.PI * R;
-  const gauge = (
-    <svg viewBox="0 0 180 114" style={{ width: "100%", maxWidth: 300, display: "block", margin: "0 auto" }} role="img" aria-label={`Depois de pagar o Meta sobrou ${Math.round(sobra * 100)}% do lucro`}>
-      <defs><linearGradient id="mdOuro" x1="0" x2="1"><stop offset="0" stopColor={MD.bronze} /><stop offset="1" stopColor={MD.ouroClaro} /></linearGradient></defs>
-      <path d="M16 92 A74 74 0 0 1 164 92" fill="none" stroke="#2A2A31" strokeWidth="18" strokeLinecap="round" />
-      <path d="M16 92 A74 74 0 0 1 164 92" fill="none" stroke="url(#mdOuro)" strokeWidth="18" strokeLinecap="round" strokeDasharray={`${(sobra * C).toFixed(1)} ${C.toFixed(1)}`} style={{ transition: "stroke-dasharray 1.2s cubic-bezier(.2,.8,.25,1)", filter: "drop-shadow(0 0 6px rgba(245,166,35,.45))" }} />
-      <text x="90" y="80" textAnchor="middle" fill="#FFFFFF" style={{ font: "800 30px 'DM Sans', sans-serif" }}>{semGastoMeta ? "—" : `${Math.round(sobra * 100)}%`}</text>
-      <text x="16" y="112" textAnchor="middle" fill={COLORS.textDim} style={{ font: "500 9px 'DM Sans', sans-serif" }}>0%</text>
-      <text x="164" y="112" textAnchor="middle" fill={COLORS.textDim} style={{ font: "500 9px 'DM Sans', sans-serif" }}>100%</text>
-    </svg>
+  // Só duas perguntas (Ale, 07-dez): quanto gastamos de Meta × quanto deu de lucro — no total e por vendedor.
+  // Meta = prata, lucro = dourado; Meta e lucro sempre na MESMA escala dentro de cada gráfico.
+  const META = MD.prata, LUCRO = MD.ouro;
+  // no celular o gráfico mês a mês rola de lado: abre já no fim (mês mais recente)
+  const rolaMeses = useRef(null);
+  useEffect(() => { const el = rolaMeses.current; if (el) el.scrollLeft = el.scrollWidth; }, [isMobile, d.serie.length]);
+  const pctBR = (n) => (Number(n) || 0).toLocaleString("pt-BR", { style: "percent", maximumFractionDigits: 0 });
+  const tile = { background: "linear-gradient(180deg, #1C1C22, #131317)", border: "1px solid #2A2A31", borderRadius: 16, boxShadow: "0 0 0 1px rgba(245,166,35,.10), 0 10px 30px rgba(0,0,0,.35)", padding: isMobile ? "16px 14px" : "22px 24px", fontFamily: "'DM Sans', sans-serif", minWidth: 0 };
+  const semGasto = d.semGasto || !(d.gasto > 0);
+  const porReal = semGasto ? null : d.lucro / d.gasto;
+  const saldo = d.lucro - d.gasto;
+  const r2 = (v) => (Number(v) || 0).toFixed(2).replace(".", ","); // retorno sempre com 2 casas (0,97 não vira 1)
+  const corLucro = (v) => (v < 0 ? MD.vermelho : LUCRO);
+  const iSelRaw = d.mSel ? d.serie.findIndex(x => x.mes === d.mSel) : -1;
+  const iSel = iSelRaw >= 0 ? iSelRaw : null;
+  const legenda = (
+    <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+      {[["Gasto no Meta", META], ["Lucro", LUCRO]].map(([n, c]) => <span key={n} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: COLORS.textMuted }}><span style={{ width: 12, height: 12, borderRadius: 3, background: c }} />{n}</span>)}
+    </div>
   );
-  // gráfico ao longo do tempo: barras agrupadas por mês (mesma escala)
+
+  // ── Painel 1: duas barras grandes (mesma escala) ──
+  const maxG = Math.max(1, d.gasto, Math.max(0, d.lucro));
+  const barraGrande = (valor, cor, nome) => {
+    const h = valor > 0 ? Math.max(6, (valor / maxG) * 100) : 0;
+    return (
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", height: "100%", minWidth: 0 }}>
+        <div style={{ fontSize: isMobile ? 17 : 20, fontWeight: 800, color: valor < 0 ? MD.vermelho : COLORS.white, marginBottom: 6, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}><Contador valor={valor} formato={fmtMoney} /></div>
+        <div style={{ width: "100%", maxWidth: 120, height: `${h}%`, minHeight: valor > 0 ? 6 : 2, background: valor > 0 ? `linear-gradient(180deg, ${cor}, ${cor}AA)` : "#2A2A31", borderRadius: "10px 10px 3px 3px", boxShadow: valor > 0 ? `0 0 22px ${cor}44` : "none", transition: "height 1.1s cubic-bezier(.2,.8,.25,1)" }} />
+        <div style={{ fontSize: 13.5, fontWeight: 700, color: COLORS.textMuted, marginTop: 8 }}>{nome}</div>
+      </div>
+    );
+  };
+
+  // mês a mês: Meta × lucro (mesma escala), clicável
   const ser = d.serie;
-  const maxT = Math.max(1, ...ser.flatMap(m => [m.gasto, m.receita, Math.max(0, m.lucro)]));
-  const W = 100 * ser.length, H = 170, base = 140, alt = 112, bw = 18, gap = 5;
-  const tempo = (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: isMobile ? ser.length * 78 : 0, height: isMobile ? 190 : 230, display: "block" }} role="img" aria-label={"Meta, receita e lucro por mês: " + ser.map(m => `${m.lab} Meta ${mdReais(m.gasto)}, receita ${mdReais(m.receita)}, lucro ${mdReais(m.lucro)}`).join("; ")}>
+  const maxT = Math.max(1, ...ser.flatMap(m => [m.gasto, Math.max(0, m.lucro)]));
+  const passo = isMobile ? 90 : Math.max(90, Math.round(760 / Math.max(1, ser.length))); // computador: ocupa a largura toda
+  const W = passo * ser.length, H = 150, base = 116, alt = 92, bw = 22;
+  const meses = (
+    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: isMobile ? W * 0.85 : 0, height: isMobile ? 150 : 170, display: "block" }} role="img" aria-label={"Meta e lucro por mês: " + ser.map(m => `${m.lab} Meta ${fmtMoney(m.gasto)}, lucro ${fmtMoney(m.lucro)}`).join("; ")}>
       <line x1="0" x2={W} y1={base} y2={base} stroke="#2A2A31" />
       {ser.map((m, i) => {
-        const cx = i * 100 + 50, sel = iSel === i;
+        const cx = i * passo + passo / 2, sel = iSel === i;
+        const hg = m.gasto > 0 ? Math.max(2, (m.gasto / maxT) * alt) : 0;
+        const hl = m.lucro > 0 ? Math.max(2, (m.lucro / maxT) * alt) : 0;
+        const ret = m.gasto ? m.lucro / m.gasto : null;
         return (
           <g key={m.mes} style={{ cursor: "pointer" }} onClick={() => aoEscolher(m.mes)}>
-            <title>{`${m.lab}: Meta ${fmtMoney(m.gasto)} · receita ${fmtMoney(m.receita)} · lucro ${fmtMoney(m.lucro)}`}</title>
-            {sel && <rect x={cx - 46} y={6} width={92} height={H - 8} rx={8} fill="rgba(245,166,35,.08)" stroke="rgba(245,166,35,.35)" />}
-            {MD_SERIES.map((s2, si) => {
-              const v = Math.max(0, m[s2.k]); const h = Math.max(v > 0 ? 2 : 0, (v / maxT) * alt);
-              const x = cx - (3 * bw + 2 * gap) / 2 + si * (bw + gap);
-              return <rect key={s2.k} x={x} y={base - h} width={bw} height={h} rx={3} fill={s2.cor} opacity={iSel == null || sel ? 1 : 0.55} />;
-            })}
-            <text x={cx} y={base - Math.max(0, m.receita) / maxT * alt - 6} textAnchor="middle" fill="#FFFFFF" style={{ font: "700 11px 'DM Sans', sans-serif" }}>{mdReais(m.receita)}</text>
-            <text x={cx} y={base + 17} textAnchor="middle" fill={sel ? MD.ouro : COLORS.textMuted} style={{ font: `${sel ? 800 : 600} 12px 'DM Sans', sans-serif` }}>{m.lab}</text>
-            <text x={cx} y={base + 30} textAnchor="middle" fill={COLORS.textDim} style={{ font: "500 9.5px 'DM Sans', sans-serif" }}>Meta {mdReais(m.gasto)}</text>
+            <title>{`${m.lab}: Meta ${fmtMoney(m.gasto)} · lucro ${fmtMoney(m.lucro)}${ret != null ? ` · R$ ${r2(ret)} por R$ 1` : ""}`}</title>
+            {sel && <rect x={cx - 42} y={2} width={84} height={H - 4} rx={8} fill="rgba(245,166,35,.08)" stroke="rgba(245,166,35,.35)" />}
+            <rect x={cx - bw - 2} y={base - hg} width={bw} height={hg} rx={3} fill={META} opacity={iSel == null || sel ? 1 : 0.5} />
+            <rect x={cx + 2} y={base - hl} width={bw} height={hl} rx={3} fill={LUCRO} opacity={iSel == null || sel ? 1 : 0.5} />
+            <text x={cx} y={base - Math.max(hg, hl) - 6} textAnchor="middle" fill={ret != null && ret < 1 ? MD.vermelho : "#FFFFFF"} style={{ font: "800 11px 'DM Sans', sans-serif" }}>{ret != null ? `${r2(ret)}×` : "—"}</text>
+            <text x={cx} y={base + 16} textAnchor="middle" fill={sel ? MD.ouro : COLORS.textMuted} style={{ font: `${sel ? 800 : 600} 12px 'DM Sans', sans-serif` }}>{m.lab}</text>
+            <text x={cx} y={base + 29} textAnchor="middle" fill={COLORS.textDim} style={{ font: "500 9.5px 'DM Sans', sans-serif" }}>{fmtMoney(m.lucro).replace(",00", "")}</text>
           </g>
         );
       })}
     </svg>
   );
-  const listaMeses = (
-    <div style={{ display: "flex", flexDirection: isMobile ? "row" : "column", flexWrap: isMobile ? "wrap" : "nowrap", gap: 6, minWidth: isMobile ? 0 : 128 }}>
-      <div style={{ fontSize: 12.5, color: COLORS.textMuted, fontWeight: 700, width: isMobile ? "100%" : "auto" }}>Mês</div>
-      {[{ mes: "tudo", lab: "Desde o início" }, ...ser.slice().reverse()].map(m => {
-        const on = m.mes === "tudo" ? d.mSel == null : d.mSel === m.mes;
-        return (
-          <button key={m.mes} onClick={() => aoEscolher(m.mes)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", borderRadius: 8, cursor: "pointer", fontSize: 12.5, fontWeight: on ? 800 : 600, textAlign: "left", background: on ? "rgba(245,166,35,.14)" : "rgba(255,255,255,.03)", color: on ? MD.ouro : COLORS.text, border: `1px solid ${on ? "rgba(245,166,35,.5)" : "#2A2A31"}`, fontFamily: "inherit" }}>
-            <span style={{ width: 12, height: 12, borderRadius: 3, border: `1.5px solid ${on ? MD.ouro : COLORS.textDim}`, background: on ? MD.ouro : "transparent", flexShrink: 0 }} />{m.lab}
-          </button>
-        );
-      })}
+
+  // ── Painel 2: vendedores (mesma escala para todos) ──
+  const vend = d.porV.slice().sort((x, y) => (y.lucro - x.lucro));
+  const maxV = Math.max(1, ...vend.flatMap(v => [v.gasto, Math.max(0, v.lucro)]));
+  const linhaBarra = (valor, cor, rotulo) => (
+    <div style={{ display: "grid", gridTemplateColumns: `${isMobile ? 46 : 54}px minmax(0, 1fr) ${isMobile ? 96 : 118}px`, alignItems: "center", gap: 10 }}>
+      <span style={{ fontSize: 12, color: COLORS.textMuted, fontWeight: 600 }}>{rotulo}</span>
+      <div style={{ height: isMobile ? 14 : 16, background: "rgba(255,255,255,.04)", borderRadius: 6, overflow: "hidden" }}>
+        <div style={{ height: "100%", width: `${valor > 0 ? Math.max(1.5, (valor / maxV) * 100) : 0}%`, background: `linear-gradient(90deg, ${cor}AA, ${cor})`, borderRadius: 6, transition: "width 1.1s cubic-bezier(.2,.8,.25,1)" }} />
+      </div>
+      <span style={{ fontSize: isMobile ? 13.5 : 14.5, fontWeight: 800, color: valor < 0 ? MD.vermelho : COLORS.white, textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{fmtMoney(valor)}</span>
     </div>
   );
-  const maxLucroV = Math.max(1, ...d.porV.map(v => Math.max(0, v.lucro)));
-  const maxLeadsV = Math.max(1, ...d.porV.map(v => v.leads));
-  const grid = isMobile ? { display: "flex", flexDirection: "column", gap: 12 } : { display: "grid", gridTemplateColumns: "1.05fr 1.25fr 1.15fr", gap: 14, alignItems: "stretch" };
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={grid}>
-        {/* A: retorno */}
-        <div style={{ ...tile, display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ fontSize: 18, fontWeight: 800, color: COLORS.white, letterSpacing: ".02em" }}>RETORNO</div>
-          <div style={{ fontSize: 13.5, color: COLORS.textMuted, marginTop: -4 }}>do anúncio no Meta · {per}</div>
-          <div style={{ marginTop: 6 }}>{gauge}</div>
-          <div style={{ textAlign: "center", fontSize: 12.5, color: d.gasto > 0 && d.lucro < d.gasto ? MD.vermelho : COLORS.textMuted, marginTop: -2 }}>{semGastoMeta ? "sem gasto do Meta gravado neste período (atualiza toda sexta)" : d.lucro < d.gasto ? `o lucro não cobriu o Meta: faltaram ${fmtMoney(d.gasto - d.lucro)}` : "do lucro sobrou depois de pagar o Meta"}</div>
-          <div style={{ textAlign: "center", marginTop: 6 }}>
-            <span style={{ fontSize: 26, fontWeight: 800, color: MD.ouro, fontVariantNumeric: "tabular-nums" }}>{porReal == null ? "—" : `R$ ${mdDec(porReal)}`}</span>
-            <div style={{ fontSize: 12.5, color: COLORS.textMuted }}>de lucro para cada R$ 1 no Meta{d.gasto ? ` · R$ ${mdDec(d.receita / d.gasto)} de receita` : ""}</div>
-          </div>
-          <div style={{ marginTop: "auto", paddingTop: 8 }}>
-            <MdMini valores={ser.map(m => (m.gasto ? m.lucro / m.gasto : 0))} cor={MD.ouro} aceso={iSel} alto={34} />
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, color: COLORS.textDim, marginTop: 3 }}><span>{ser[0]?.lab}</span><span>lucro por R$ 1, mês a mês</span><span>{ser[ser.length - 1]?.lab}</span></div>
-          </div>
-        </div>
-
-        {/* B: gasto / receita / lucro */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {MD_SERIES.map(s2 => (
-            <div key={s2.k} style={{ ...tile, display: "grid", gridTemplateColumns: "minmax(0, 1fr) 46px", gap: 12, alignItems: "center", padding: isMobile ? "12px 14px" : "12px 16px" }}>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 13.5, fontWeight: 700, color: COLORS.text }}>{s2.nome}</div>
-                <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
-                  <span style={{ fontSize: 22, fontWeight: 800, color: d[s2.k] < 0 ? MD.vermelho : COLORS.white, fontVariantNumeric: "tabular-nums" }}><Contador valor={d[s2.k]} formato={fmtMoney} /></span>
-                  {varia(s2.k)}
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {/* PAINEL 1 — empresa: Meta × lucro do mês */}
+      <div style={tile}>
+        <div style={{ fontSize: 13, fontWeight: 800, color: MD.ouro, letterSpacing: ".08em", textTransform: "uppercase" }}>Meta × lucro · {per}</div>
+        <div style={{ display: isMobile ? "flex" : "grid", flexDirection: "column", gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 1fr)", gap: isMobile ? 18 : 28, alignItems: "center", marginTop: 12 }}>
+          <div>
+            {semGasto ? (
+              <div style={{ fontSize: isMobile ? 18 : 22, fontWeight: 700, color: COLORS.text, lineHeight: 1.35 }}>Ainda sem o gasto do Meta gravado para {per.startsWith("desde") ? "o período" : "este mês"}.<div style={{ fontSize: 13, color: COLORS.textMuted, fontWeight: 500, marginTop: 6 }}>O gasto é atualizado toda sexta. Lucro até agora: <b style={{ color: corLucro(d.lucro) }}>{fmtMoney(d.lucro)}</b></div></div>
+            ) : (
+              <>
+                <div style={{ fontSize: isMobile ? 19 : 24, fontWeight: 700, color: COLORS.text, lineHeight: 1.35, textWrap: "balance" }}>
+                  Investimos <span style={{ color: META }}>{fmtMoney(d.gasto)}</span> no Meta e o lucro foi <span style={{ color: corLucro(d.lucro) }}>{fmtMoney(d.lucro)}</span>.
                 </div>
-                <div style={{ marginTop: 6 }}><MdMini valores={ser.map(m => m[s2.k])} cor={s2.cor} aceso={iSel} alto={26} /></div>
-              </div>
-              <div style={{ width: 46, height: 46, borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center", background: `linear-gradient(135deg, ${MD.ouroClaro}, ${MD.ouro})`, boxShadow: "0 6px 16px rgba(245,166,35,.25)" }}><MdIcone tipo={s2.k} /></div>
-            </div>
-          ))}
-        </div>
-
-        {/* C + D: faixa dourada e ranking de lucro */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ ...tile, background: `linear-gradient(135deg, ${MD.ouroClaro}, ${MD.ouro} 55%, ${MD.bronze})`, border: "none", color: "#17120A", display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, textAlign: "center", padding: "16px 10px" }}>
-            {[[String(d.leads), "Leads"], [d.leads && !semGastoMeta ? `R$ ${Math.round(d.gasto / d.leads).toLocaleString("pt-BR")}` : "—", "Custo por lead"], [String(d.nVendas), "Vendas"]].map(([v, l]) => (
-              <div key={l} style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 22, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>{v}</div>
-                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{l}</div>
-                <div style={{ width: 22, height: 3, borderRadius: 2, background: "#17120A", margin: "6px auto 0", opacity: 0.7 }} />
-              </div>
-            ))}
-          </div>
-          <div style={{ ...tile, flex: 1 }}>
-            {titulo("Ranking", "lucro por vendedor")}
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {d.porV.slice().sort((x, y) => y.lucro - x.lucro).map(v => (
-                <div key={v.nome} style={{ display: "grid", gridTemplateColumns: "86px minmax(0, 1fr)", alignItems: "center", gap: 10 }}>
-                  <span style={{ fontSize: 13, color: COLORS.text, textAlign: "right", fontWeight: 600 }}>{v.nome}</span>
-                  <div style={{ position: "relative", height: 24, background: "rgba(255,255,255,.04)", borderRadius: 6, overflow: "hidden" }}>
-                    <div style={{ position: "absolute", inset: 0, width: `${Math.max(v.lucro > 0 ? 2 : 0, (Math.max(0, v.lucro) / maxLucroV) * 100)}%`, background: `linear-gradient(90deg, ${MD.bronze}, ${MD.ouro})`, borderRadius: 6, transition: "width 1.1s cubic-bezier(.2,.8,.25,1)" }} />
-                    <span style={{ position: "absolute", right: 8, top: 0, bottom: 0, display: "flex", alignItems: "center", fontSize: 12, fontWeight: 800, color: COLORS.white, textShadow: "0 1px 3px rgba(0,0,0,.8)", fontVariantNumeric: "tabular-nums" }}>{mdReais(v.lucro)}{v.gasto ? ` · R$ ${mdDec(v.lucro / v.gasto)}/R$ 1` : ""}</span>
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16 }}>
+                  <div style={{ flex: "1 1 160px", padding: "12px 14px", borderRadius: 12, background: porReal >= 1 ? "rgba(245,166,35,.12)" : "rgba(248,113,113,.12)", border: `1px solid ${porReal >= 1 ? "rgba(245,166,35,.45)" : "rgba(248,113,113,.45)"}` }}>
+                    <div style={{ fontSize: isMobile ? 24 : 30, fontWeight: 800, color: porReal >= 1 ? MD.ouro : MD.vermelho, fontVariantNumeric: "tabular-nums" }}>R$ {r2(porReal)}</div>
+                    <div style={{ fontSize: 12.5, color: COLORS.textMuted }}>de lucro para cada R$ 1 no Meta</div>
+                  </div>
+                  <div style={{ flex: "1 1 160px", padding: "12px 14px", borderRadius: 12, background: "rgba(255,255,255,.03)", border: "1px solid #2A2A31" }}>
+                    <div style={{ fontSize: isMobile ? 24 : 30, fontWeight: 800, color: saldo >= 0 ? COLORS.white : MD.vermelho, fontVariantNumeric: "tabular-nums" }}>{fmtMoney(saldo)}</div>
+                    <div style={{ fontSize: 12.5, color: COLORS.textMuted }}>de lucro depois de pagar o Meta</div>
                   </div>
                 </div>
-              ))}
-            </div>
-            <div style={{ fontSize: 11, color: COLORS.textDim, marginTop: 10 }}>Lucro das vendas entregues de cada um · R$ por R$ 1 do Meta estimado</div>
+                <div style={{ fontSize: 12.5, color: COLORS.textDim, marginTop: 10 }}>O Meta custou {d.lucro > 0 ? pctBR(d.gasto / d.lucro) : "—"} do lucro{d.lucro <= d.gasto ? " — o lucro não cobriu o anúncio" : ""}.</div>
+              </>
+            )}
+          </div>
+          <div style={{ height: isMobile ? 190 : 230, display: "grid", gridTemplateColumns: "1fr 1fr", gap: isMobile ? 18 : 28, alignItems: "end", padding: "0 8px" }}>
+            {barraGrande(d.gasto, META, "Gasto no Meta")}
+            {barraGrande(d.lucro, LUCRO, "Lucro")}
           </div>
         </div>
+        <div style={{ borderTop: "1px solid #2A2A31", marginTop: 20, paddingTop: 14 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
+            <div style={{ fontSize: 13.5, color: COLORS.text, fontWeight: 700 }}>Mês a mês <span style={{ color: COLORS.textMuted, fontWeight: 400 }}>· o número em cima é o lucro para cada R$ 1 no Meta · toque num mês para ver</span></div>
+            {legenda}
+          </div>
+          <div ref={rolaMeses} style={{ overflowX: "auto" }}>{meses}</div>
+        </div>
+        <div style={{ fontSize: 11.5, color: COLORS.textDim, marginTop: 8 }}>Lucro = coluna Lucro da aba ADM, das vendas entregues no período (de qualquer canal: nem toda venda veio do anúncio).{mesAberto ? " Mês em andamento: o gasto vai só até a última atualização (toda sexta)." : ""}</div>
       </div>
 
-      <div style={isMobile ? { display: "flex", flexDirection: "column", gap: 12 } : { display: "grid", gridTemplateColumns: "2.3fr 1.15fr", gap: 14 }}>
-        {/* E: ao longo do tempo + lista de meses */}
-        <div style={tile}>
-          {titulo("Meta × receita × lucro", "ao longo dos meses")}
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
-            {MD_SERIES.map(s2 => <span key={s2.k} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: COLORS.textMuted }}><span style={{ width: 11, height: 11, borderRadius: 3, background: s2.cor }} />{s2.nome}</span>)}
-          </div>
-          <div style={{ display: "flex", flexDirection: isMobile ? "column-reverse" : "row", gap: 14 }}>
-            <div style={{ flex: 1, minWidth: 0, overflowX: "auto" }}>{tempo}</div>
-            {listaMeses}
-          </div>
-          <div style={{ fontSize: 11, color: COLORS.textDim, marginTop: 8 }}>Receita e lucro de todas as vendas entregues no mês (o mesmo "Total vendido" do Painel), de qualquer canal: nem toda venda veio do Meta. Toque num mês para filtrar.{mesAberto ? " Mês em andamento: o gasto vai só até a última atualização." : ""}</div>
+      {/* PAINEL 2 — vendedores: Meta × lucro */}
+      <div style={tile}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ fontSize: 13, fontWeight: 800, color: MD.ouro, letterSpacing: ".08em", textTransform: "uppercase" }}>Por vendedor · {per}</div>
+          {legenda}
         </div>
-        {/* F: leads por vendedor */}
-        <div style={tile}>
-          {titulo("Ranking", "leads por vendedor")}
-          <div style={{ display: "grid", gridTemplateColumns: `repeat(${d.porV.length}, minmax(0, 1fr))`, gap: 12, alignItems: "end", height: 190, padding: "0 6px" }}>
-            {d.porV.slice().sort((x, y) => y.leads - x.leads).map(v => (
-              <div key={v.nome} style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", height: "100%", minWidth: 0 }}>
-                <span style={{ fontSize: 12, fontWeight: 800, color: COLORS.white, background: "#2A2A31", borderRadius: 6, padding: "2px 7px", marginBottom: 5, fontVariantNumeric: "tabular-nums" }}>{v.leads}</span>
-                <div style={{ width: "70%", maxWidth: 64, height: `${Math.max(v.leads ? 3 : 0, (v.leads / maxLeadsV) * 120)}px`, background: `linear-gradient(180deg, ${MD.ouroClaro}, ${MD.ouro} 60%, ${MD.bronze})`, borderRadius: "6px 6px 2px 2px", transition: "height 1.1s cubic-bezier(.2,.8,.25,1)" }} />
-                <span style={{ fontSize: 12.5, color: COLORS.text, fontWeight: 700, marginTop: 6 }}>{v.nome}</span>
-                <span style={{ fontSize: 10.5, color: COLORS.textDim, textAlign: "center" }}>Meta {mdReais(v.gasto)}</span>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 14 }}>
+          {vend.map(v => {
+            const ret = v.gasto > 0 ? v.lucro / v.gasto : null;
+            const parte = d.leads ? v.leads / d.leads : 0;
+            return (
+              <div key={v.nome} style={{ background: "rgba(255,255,255,.025)", border: "1px solid #2A2A31", borderRadius: 12, padding: isMobile ? "12px 12px" : "14px 16px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+                  <div>
+                    <div style={{ fontSize: 17, fontWeight: 800, color: COLORS.white }}>{v.nome}</div>
+                    <div style={{ fontSize: 12, color: COLORS.textDim }}>{v.leads} lead{v.leads === 1 ? "" : "s"} ({pctBR(parte)} dos leads → {pctBR(parte)} do Meta) · {v.nVendas} venda{v.nVendas === 1 ? "" : "s"} entregue{v.nVendas === 1 ? "" : "s"}</div>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 20, fontWeight: 800, color: ret == null ? COLORS.textDim : ret >= 1 ? MD.ouro : MD.vermelho, fontVariantNumeric: "tabular-nums" }}>{ret == null ? "—" : `R$ ${r2(ret)}`}</div>
+                    <div style={{ fontSize: 11.5, color: COLORS.textDim }}>{ret == null ? "sem gasto do Meta" : "de lucro por R$ 1 no Meta"}</div>
+                  </div>
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                  {linhaBarra(v.gasto, META, "Meta")}
+                  {linhaBarra(v.lucro, LUCRO, "Lucro")}
+                </div>
               </div>
-            ))}
-          </div>
-          {d.semV > 0 && <div style={{ fontSize: 11, color: COLORS.textDim, marginTop: 8 }}>Gasto não atribuído (lead sem consultor ou de outro): {mdReais(d.semV)}</div>}
-          <div style={{ fontSize: 11, color: COLORS.textDim, marginTop: 6 }}>Gasto do Meta estimado pela parte dos leads que cada um recebeu.</div>
+            );
+          })}
         </div>
+        {d.semV > 0 && <div style={{ fontSize: 11.5, color: COLORS.textMuted, marginTop: 10 }}>Gasto do Meta sem vendedor (lead sem consultor ou de outro): {fmtMoney(d.semV)}</div>}
+        <div style={{ fontSize: 11.5, color: COLORS.textDim, marginTop: 8 }}>Como dividimos o Meta: cada vendedor fica com a mesma parte do gasto que ele recebeu de leads da Mariana no mês. Lucro = vendas entregues dele no período (coluna Lucro da ADM).</div>
       </div>
     </div>
   );
