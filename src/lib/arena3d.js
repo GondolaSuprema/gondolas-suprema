@@ -135,8 +135,11 @@ function vistaProdutos({ produtos, linhas }, compacto) {
 // Câmera de frente e parada: nenhuma pilha esconde a outra.
 const MOEDA_H = 0.15, MOEDA_VAO = 0.014;
 function pilhaMoedas(itens, { id, x, z, d, valor, unidade, cor, atraso, fmt, detalhe }) {
-  const inteiras = Math.floor(valor / unidade + 1e-9);
-  const resto = valor / unidade - inteiras;
+  // Negativo (lucro do período abaixo de zero) vira uma moeda fina com o valor real escrito; nunca some.
+  const v = Math.max(0, Number(valor) || 0);
+  const un = unidade > 0 ? unidade : Math.max(1, v / 16);
+  const inteiras = Math.min(59, Math.floor(v / un + 1e-9)); // teto de segurança: no máximo 60 moedas por pilha
+  const resto = Math.min(1, v / un - inteiras);
   const n = inteiras + (resto > 0.02 || inteiras === 0 ? 1 : 0);
   let y = 0.06;
   for (let k = 0; k < n; k++) {
@@ -147,7 +150,7 @@ function pilhaMoedas(itens, { id, x, z, d, valor, unidade, cor, atraso, fmt, det
     const dx = Math.sin((k + 1) * 12.9898) * d * 0.035, dz = Math.cos((k + 1) * 78.233) * d * 0.035;
     itens.push({
       id: ultimo ? `${id}:topo` : `${id}:m${k}`, tipo: "moeda", x: x + dx, y, z: z + dz, w: d, d, h, cor, // o topo (com o valor) mantém o id quando a pilha muda
-      ...(ultimo ? { valor, fmt, detalhe } : { semEscolha: true }),
+      ...(ultimo ? { valor, fmt, detalhe } : { detalhe }), // todas respondem ao toque; só o topo tem o valor escrito
       atraso: atraso + k * 55,
     });
     y += h + MOEDA_VAO;
@@ -161,7 +164,7 @@ function vistaMetaTotal({ metaTotal }, compacto) {
     { k: "receita", nome: "Receita", cor: "#F5A623" },
     { k: "lucro", nome: "Lucro", cor: "#22C55E" },
   ];
-  const un = metaTotal.unidade || 1;
+  const un = metaTotal.unidade;
   const d = compacto ? 1.15 : 1.45, sep = compacto ? 1.85 : 2.6;
   const itens = [], rotulos = [];
   itens.push({ id: "mtt:mesa", tipo: "caixa", x: 0, y: 0, z: 0, w: sep * 2 + d + 1.3, d: d + 1.1, h: 0.06, cor: "#2A2620", cresce: "xz", semEscolha: true });
@@ -185,7 +188,7 @@ function vistaMetaVendTotal({ metaVendTotal, unidade }, compacto) {
     { k: "receita", nome: "Receita", cor: "#F5A623" },
     { k: "lucro", nome: "Lucro", cor: "#22C55E" },
   ];
-  const un = unidade || 1;
+  const un = unidade;
   const n = metaVendTotal.length;
   const d = compacto ? 0.46 : 0.62, gap = compacto ? 0.1 : 0.16, sep = compacto ? 2.05 : 2.9;
   const grupoL = COLS.length * d + (COLS.length - 1) * gap;

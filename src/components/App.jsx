@@ -10550,7 +10550,7 @@ function PainelPage({ user, irPara }) {
             const hojeK = _hoje.getFullYear() * 12 + _hoje.getMonth();
             const iniK = Number(metaCalc.desde.slice(0, 4)) * 12 + Number(metaCalc.desde.slice(5, 7)) - 1;
             const mover = (dlt) => { const k = Math.min(hojeK, Math.max(iniK, chaveMes(metaMes) + dlt)); setMetaMes({ a: Math.floor(k / 12), m: k % 12 }); setMetaPer("mes"); };
-            const moedaTxt = (u) => `cada moeda = ${u >= 1000 ? "R$ " + decimal(u / 1000).replace(/,0$/, "") + " mil" : "R$ " + Math.round(u)}`;
+            const moedaTxt = (u) => `cada moeda = ${u >= 1000 ? "R$ " + decimal(u / 1000).replace(/,0$/, "") + " mil" : "R$ " + u.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}`;
             const setaSt = (on) => ({ width: 34, height: 34, borderRadius: 9, border: `1px solid ${COLORS.border}`, background: COLORS.surface, color: COLORS.text, fontSize: 18, fontWeight: 800, cursor: on ? "pointer" : "default", opacity: on ? 1 : 0.35 });
             const leg = (
               <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px", marginBottom: 2 }}>
