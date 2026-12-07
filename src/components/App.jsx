@@ -6964,6 +6964,8 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
   const [vinculando, setVinculando] = useState(null); // id do lead com o painel aberto
   const [vincBusca, setVincBusca] = useState("");
   const [vincSalvando, setVincSalvando] = useState(false);
+  const [sugAberta, setSugAberta] = useState(false); // cartão de sugestões de vínculo aberto
+  const [sugMais, setSugMais] = useState(false);
   const [agendaTxt, setAgendaTxt] = useState("");
   const [agendaData, setAgendaData] = useState(agendaHojeStr());
   const [agendaSalv, setAgendaSalv] = useState(false);
@@ -7036,7 +7038,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
     const [m, o] = await Promise.all([
       buscarTudo((de, ate) => supabase.from("mariana_leads").select("*").order("criado_em", { ascending: false }).order("id").range(de, ate)),
       // Cada um lê os orçamentos que a RLS libera (o vendedor, só os dele).
-      buscarTudo((de, ate) => supabase.from("orcamentos").select("id, cliente_telefone, cliente_empresa, cliente_responsavel, cliente_estado, vendedor_id, status, total, data, data_entrega, fechado_em, lead_id").order("id").range(de, ate)),
+      buscarTudo((de, ate) => supabase.from("orcamentos").select("id, cliente_telefone, cliente_empresa, cliente_responsavel, cliente_estado, cliente_cidade, vendedor_id, status, total, data, data_entrega, fechado_em, lead_id, vinculo_lead_recusado_em").order("id").range(de, ate)),
     ]);
     if (silencioso && (m.error || o.error)) return;
     if (m.error) setErro(m.error.message); else setMariana(m.data || []);
@@ -7054,7 +7056,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
         // RS do Ale é particular: casa com o lead, mas sem mostrar valor/cliente p/ os outros
         const oculto = isOrcamentoRsOculto(r) && !verRs;
         const cliente = oculto ? "" : String(r.cliente_empresa || r.cliente_responsavel || "").trim();
-        if (!oculto) lista0.push({ id: r.id, ts, status: String(r.status || ""), total: Number(r.total) || 0, cliente, responsavel: String(r.cliente_responsavel || "").trim(), telefone: r.cliente_telefone || "", leadId, entrega: r.data_entrega || "", fechadoEm: r.fechado_em || "", vendedorId: r.vendedor_id || "" });
+        if (!oculto) lista0.push({ id: r.id, ts, status: String(r.status || ""), total: Number(r.total) || 0, cliente, responsavel: String(r.cliente_responsavel || "").trim(), telefone: r.cliente_telefone || "", leadId, entrega: r.data_entrega || "", fechadoEm: r.fechado_em || "", vendedorId: r.vendedor_id || "", cidade: String(r.cliente_cidade || "").trim(), recusado: !!r.vinculo_lead_recusado_em });
         // entrega/fechadoEm: só p/ saber em que MÊS a venda caiu (aba Vendas)
         const datas = { entrega: r.data_entrega || "", fechadoEm: r.fechado_em || "" };
         const item = oculto
@@ -7322,6 +7324,16 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
     if (leadId) { setVinculando(null); setVincBusca(""); }
     await carregar({ silencioso: true });
   };
+  // "Nenhum destes": a venda sai das sugestões de vínculo (grava no orçamento; a RLS limita ao que a pessoa pode editar).
+  const recusarSugestao = async (orcId) => {
+    if (vincSalvando) return;
+    setVincSalvando(true);
+    const { data, error } = await supabase.from("orcamentos").update({ vinculo_lead_recusado_em: new Date().toISOString() }).eq("id", orcId).select("id");
+    setVincSalvando(false);
+    if (error || !data || data.length === 0) { notify("Não consegui gravar (o orçamento pode ser de outro vendedor). Tente de novo.", "erro"); return; }
+    setOrcLista(ls => ls.map(o => o.id === orcId ? { ...o, recusado: true } : o));
+    notify("Ok, essa venda não volta a ser sugerida", "ok");
+  };
   // Orçamentos do lead: os ligados a ele (vínculo gravado, qualquer telefone/data) + os do mesmo
   // telefone dentro da janela dele. Mais novo primeiro.
   const orcsDoLead = (l) => {
@@ -7525,6 +7537,55 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
     return { investido, ate, ini, leadsN, cpl: leadsN ? investido / leadsN : null, nVendasLead: vendasLead.length, valorLeads,
       retorno: investido ? valorLeads / investido : null, nVendasGeral: vendasGeral.length, valorGeral };
   })();
+  // 🔗 Sugestões de vínculo venda ↔ lead (Ale, 07-dez-2026): venda fechada sem lead ligado + leads que chegaram até
+  // 120 dias antes, pontuados por provas (nome, palavra da empresa na conversa, cidade, quem atendeu, quando chegou).
+  // Só SUGERE: quem confirma é a pessoa ("É este lead" grava o mesmo vínculo do botão Vincular).
+  const sugestoesVinculo = useMemo(() => {
+    if (loading || !mariana.length || !orcLista.length) return [];
+    // Cada um só vê sugestões com os PRÓPRIOS leads (só o admin vê todos), igual ao resto da aba.
+    const leadsVisiveis = ehGestao ? mariana : mariana.filter(l => l.consultor === meuConsultor);
+    const ligadas = new Set();
+    mariana.forEach(l => orcsDoLead(l).forEach(o => { if (o.id) ligadas.add(o.id); }));
+    const tsLeads = mariana.map(l => Date.parse(l.criado_em)).filter(Number.isFinite);
+    const inicio = tsLeads.length ? Math.min(...tsLeads) : 0;
+    const DIA = 86400000;
+    const normT = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const PARE = new Set(["ltda", "comercio", "comercial", "mercado", "supermercado", "mercearia", "loja", "lojas", "distribuidora", "industria", "servicos", "representacoes", "eireli", "silva", "santos", "souza", "oliveira", "pereira", "costa", "alves", "ferreira", "rodrigues", "lima", "gomes", "ribeiro", "martins", "carvalho", "cliente", "informado", "nome", "gondola", "gondolas", "palete", "paletes", "porta"]);
+    const palavras = (t) => normT(t).split(/[^a-z0-9]+/).filter(x => x.length >= 4 && !PARE.has(x));
+    const ID_DE = { Alessandro: "v1", Adelmo: "v2", Willian: "v3" };
+    return orcLista
+      .filter(o => ehVenda(o.status) && o.leadId == null && !o.recusado && !ligadas.has(o.id) && o.ts >= inicio - DIA)
+      .map(o => {
+        const nomeOrc = normT(`${o.cliente} ${o.responsavel}`).split(/[^a-z0-9]+/);
+        const tk = [...new Set(palavras(`${o.cliente} ${o.responsavel}`))];
+        const cid = normT(o.cidade).trim();
+        const cands = leadsVisiveis.filter(l => { const t = Date.parse(l.criado_em); return t >= o.ts - 120 * DIA && t <= o.ts + DIA; }).map(l => {
+          const prova = []; let pts = 0;
+          const nomeLead = String(l.nome || "").trim();
+          const n1 = normT(nomeLead.split(/\s+/)[0]);
+          if (n1.length >= 3 && !PARE.has(n1) && nomeOrc.includes(n1)) { pts += n1.length === 3 ? 3 : 4; prova.push(`mesmo nome “${nomeLead.split(/\s+/)[0]}”`); }
+          const txt = normT(`${nomeLead} ${l.lead_texto || ""} ${l.interesse || ""}`);
+          const achou = tk.filter(t => t !== n1 && new RegExp(`\\b${t}\\b`).test(txt)).slice(0, 2);
+          if (achou.length) { pts += 2 * achou.length; prova.push(`“${achou.join("”, “")}” na conversa`); }
+          const lc = normT(l.cidade).trim();
+          if (cid && lc && (lc === cid || lc.startsWith(cid + " ") || lc.startsWith(cid + ",") || lc.startsWith(cid + "/"))) { pts += 3; prova.push(`mesma cidade (${String(l.cidade).trim()})`); }
+          // Provas (nome, palavra da empresa, cidade) têm de somar ≥ 5 — ou ≥ 4 com o mesmo vendedor.
+          // Vendedor e data só desempatam: sozinhos nunca geram sugestão.
+          const provas = pts;
+          const mesmoVend = ID_DE[String(l.consultor || "").trim()] === o.vendedorId;
+          if (provas < 4 || (provas < 5 && !mesmoVend)) return null;
+          if (mesmoVend) { pts += 2; prova.push(`atendido por ${l.consultor}`); }
+          const dias = Math.round((o.ts - Date.parse(l.criado_em)) / DIA);
+          if (dias >= 0 && dias <= 30) pts += 1;
+          if (converteu(l, "venda")) pts -= 2; // lead que já tem venda ligada: menos provável
+          return { l, pts, prova, dias };
+        }).filter(Boolean).sort((a, b) => b.pts - a.pts).slice(0, 3);
+        return cands.length ? { o, cands } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => (b.cands[0].pts - a.cands[0].pts) || (b.o.ts - a.o.ts));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, mariana, orcLista, orcPorFone, orcPorLead, ehGestao, meuConsultor]);
   // Ordem das 4 etapas (pedido do Ale, 03-nov-2026): do MAIS ANTIGO para o mais novo, pela data que o
   // card mostra — chegada do lead (Pendente/Sem orçamento), data do orçamento (Esperando retorno) e data
   // em que fechou (Vendas). Só o fixado 📌 fura a fila e fica no topo.
@@ -7745,6 +7806,43 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
                   </div>
                 </>
               )}
+            </div>
+          )}
+        </div>
+      )}
+      {!loading && sugestoesVinculo.length > 0 && (
+        <div style={{ background: COLORS.card, border: `1px solid ${AZUL}66`, borderRadius: 12, padding: 16, marginBottom: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.text }}>🔗 {sugestoesVinculo.length} venda{sugestoesVinculo.length === 1 ? "" : "s"} sem lead {sugestoesVinculo.length === 1 ? "pode" : "podem"} ser de um lead</div>
+              <div style={{ fontSize: 12, color: COLORS.textMuted, marginTop: 2 }}>O sistema compara nome, cidade e a conversa da Mariana. Confirme só se tiver certeza: o vínculo entra nos números do Meta.</div>
+            </div>
+            <button onClick={() => setSugAberta(v => !v)} style={{ padding: "7px 14px", borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: "pointer", background: sugAberta ? COLORS.surface : AZUL, color: sugAberta ? COLORS.text : "#fff", border: `1px solid ${sugAberta ? COLORS.border : AZUL}` }}>{sugAberta ? "Fechar" : "Ver sugestões"}</button>
+          </div>
+          {sugAberta && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 12 }}>
+              {(sugMais ? sugestoesVinculo : sugestoesVinculo.slice(0, 8)).map(({ o, cands }) => (
+                <div key={o.id} style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: 12 }}>
+                  <div style={{ fontSize: 13, color: COLORS.text, marginBottom: 8 }}>
+                    <b>Venda #{String(o.id).slice(0, 6).toUpperCase()}</b> · {o.cliente || o.responsavel || "—"}{o.cidade ? ` · ${o.cidade}` : ""} · <b style={{ color: COLORS.success }}>{fmtMoney(o.total)}</b> · {new Date(dataVenda(o)).toLocaleDateString("pt-BR")} · {nomeVendedor(o.vendedorId)}
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {cands.map(({ l, prova, dias }) => (
+                      <div key={l.id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between", padding: "8px 10px", borderRadius: 8, background: COLORS.card, border: `1px solid ${COLORS.border}` }}>
+                        <div style={{ minWidth: 0, flex: "1 1 260px" }}>
+                          <div style={{ fontSize: 13, color: COLORS.text, fontWeight: 600 }}>Lead {String(l.nome || "").trim() || l.telefone} <span style={{ color: COLORS.textDim, fontWeight: 400 }}>· chegou {new Date(l.criado_em).toLocaleDateString("pt-BR")}{dias > 1 ? ` (${dias} dias antes)` : dias >= 0 ? "" : ""}{l.consultor ? ` · ${l.consultor}` : ""}</span></div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                            {prova.map(p => <span key={p} style={{ fontSize: 11, fontWeight: 700, padding: "2px 7px", borderRadius: 999, background: AZUL + "1F", color: "#93C5FD", border: `1px solid ${AZUL}44` }}>{p}</span>)}
+                          </div>
+                        </div>
+                        <button disabled={vincSalvando} onClick={() => vincularOrc(o.id, Number(l.id))} style={{ padding: "6px 12px", borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: "pointer", border: "none", background: AZUL, color: "#fff", opacity: vincSalvando ? 0.6 : 1 }}>É este lead</button>
+                      </div>
+                    ))}
+                  </div>
+                  <button disabled={vincSalvando} onClick={() => recusarSugestao(o.id)} style={{ marginTop: 8, padding: "5px 10px", borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer", background: "none", color: COLORS.textMuted, border: `1px solid ${COLORS.border}` }}>Nenhum destes</button>
+                </div>
+              ))}
+              {sugestoesVinculo.length > 8 && <button onClick={() => setSugMais(v => !v)} style={{ alignSelf: "flex-start", background: "none", border: "none", color: COLORS.accent, fontWeight: 700, cursor: "pointer", fontSize: 13, textDecoration: "underline" }}>{sugMais ? "Mostrar menos" : `Mostrar as outras ${sugestoesVinculo.length - 8}`}</button>}
             </div>
           )}
         </div>
