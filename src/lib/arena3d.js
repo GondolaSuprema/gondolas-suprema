@@ -129,90 +129,7 @@ function vistaProdutos({ produtos, linhas }, compacto) {
   return { itens, rotulos, raioX: Math.sin(meio) * R + (compacto ? 0.6 : 1), raioY: ALT_MAX / 2 + 0.9, alvoY: 1.9, az: compacto ? -0.12 : -0.24, pol: 1.28 };
 }
 
-// ── Meta em PILHAS DE MOEDAS (só admin) ─────────────────────────────────────────────────────────────
-// Cada moeda vale `unidade` reais (valor redondo, o mesmo em todas as pilhas do gráfico); a última moeda
-// sai mais fina quando o valor não fecha uma moeda inteira — a altura da pilha é proporcional ao valor.
-// Câmera de frente e parada: nenhuma pilha esconde a outra.
-const MOEDA_H = 0.15, MOEDA_VAO = 0.014;
-function pilhaMoedas(itens, { id, x, z, d, valor, unidade, cor, atraso, fmt, detalhe }) {
-  // Negativo (lucro do período abaixo de zero) vira uma moeda fina com o valor real escrito; nunca some.
-  const v = Math.max(0, Number(valor) || 0);
-  const un = unidade > 0 ? unidade : Math.max(1, v / 16);
-  const inteiras = Math.min(59, Math.floor(v / un + 1e-9)); // teto de segurança: no máximo 60 moedas por pilha
-  const resto = Math.min(1, v / un - inteiras);
-  const n = inteiras + (resto > 0.02 || inteiras === 0 ? 1 : 0);
-  let y = 0.06;
-  for (let k = 0; k < n; k++) {
-    const frac = k < inteiras ? 1 : Math.max(0.12, resto);
-    const h = MOEDA_H * frac;
-    const ultimo = k === n - 1;
-    // leve desalinhamento, sempre igual (seno do índice): parece pilha de verdade, sem tremer a cada render
-    const dx = Math.sin((k + 1) * 12.9898) * d * 0.035, dz = Math.cos((k + 1) * 78.233) * d * 0.035;
-    itens.push({
-      id: ultimo ? `${id}:topo` : `${id}:m${k}`, tipo: "moeda", x: x + dx, y, z: z + dz, w: d, d, h, cor, // o topo (com o valor) mantém o id quando a pilha muda
-      ...(ultimo ? { valor, fmt, detalhe } : { detalhe }), // todas respondem ao toque; só o topo tem o valor escrito
-      atraso: atraso + k * 55,
-    });
-    y += h + MOEDA_VAO;
-  }
-  return y;
-}
-
-function vistaMetaTotal({ metaTotal }, compacto) {
-  const COLS = [
-    { k: "gasto", nome: "Gasto no Meta", cor: "#60A5FA" },
-    { k: "receita", nome: "Receita", cor: "#F5A623" },
-    { k: "lucro", nome: "Lucro", cor: "#22C55E" },
-  ];
-  const un = metaTotal.unidade;
-  const d = compacto ? 1.15 : 1.45, sep = compacto ? 1.85 : 2.6;
-  const itens = [], rotulos = [];
-  itens.push({ id: "mtt:mesa", tipo: "caixa", x: 0, y: 0, z: 0, w: sep * 2 + d + 1.3, d: d + 1.1, h: 0.06, cor: "#2A2620", cresce: "xz", semEscolha: true });
-  let topo = 0;
-  COLS.forEach((c, i) => {
-    const v = metaTotal[c.k] || 0, x = (i - 1) * sep;
-    const r = metaTotal.gasto ? v / metaTotal.gasto : 0;
-    topo = Math.max(topo, pilhaMoedas(itens, {
-      id: `mtt:${c.k}`, x, z: 0, d, valor: v, unidade: un, cor: c.cor, atraso: 150 + i * 260, fmt: (q) => moeda(q),
-      detalhe: `${c.nome}: ${moeda(v)}${c.k !== "gasto" && metaTotal.gasto ? ` · R$ ${decimal(r)} para cada R$ 1 do Meta` : ""}`,
-    }));
-    rotulos.push({ id: `mtt:${c.k}:n`, x, y: 0.02, z: d / 2 + 0.75, texto: c.nome, forte: true });
-  });
-  const altura = Math.max(2.2, topo);
-  return { itens, rotulos, raioX: sep + d / 2 + 0.8, raioY: altura / 2 + 0.9, alvoY: altura * 0.45, az: -0.12, pol: 1.25 };
-}
-
-function vistaMetaVendTotal({ metaVendTotal, unidade }, compacto) {
-  const COLS = [
-    { k: "gasto", nome: "Meta", cor: "#60A5FA" },
-    { k: "receita", nome: "Receita", cor: "#F5A623" },
-    { k: "lucro", nome: "Lucro", cor: "#22C55E" },
-  ];
-  const un = unidade;
-  const n = metaVendTotal.length;
-  const d = compacto ? 0.46 : 0.62, gap = compacto ? 0.1 : 0.16, sep = compacto ? 2.05 : 2.9;
-  const grupoL = COLS.length * d + (COLS.length - 1) * gap;
-  const itens = [], rotulos = [];
-  let topo = 0;
-  metaVendTotal.forEach((v, gi) => {
-    const cx = (gi - (n - 1) / 2) * sep;
-    itens.push({ id: `mvt:${v.nome}:mesa`, tipo: "caixa", x: cx, y: 0, z: 0, w: grupoL + 0.45, d: d + 0.75, h: 0.06, cor: "#2A2620", cresce: "xz", semEscolha: true, atraso: gi * 90 });
-    COLS.forEach((c, ci) => {
-      const val = v[c.k] || 0;
-      const r = v.gasto ? val / v.gasto : 0;
-      topo = Math.max(topo, pilhaMoedas(itens, {
-        id: `mvt:${v.nome}:${c.k}`, x: cx - grupoL / 2 + ci * (d + gap) + d / 2, z: 0, d, valor: val, unidade: un, cor: c.cor,
-        atraso: 150 + gi * 180 + ci * 90, fmt: (q) => (q < 0.5 ? "R$ 0" : "R$ " + milhar(q)),
-        detalhe: `${v.nome} · ${c.k === "gasto" ? `gasto estimado no Meta ${moeda(val)} (${inteiro(v.leads)} leads)` : `${c.nome.toLowerCase()} ${moeda(val)}${v.gasto ? ` · R$ ${decimal(r)} para cada R$ 1 do Meta` : ""}`}`,
-      }));
-    });
-    rotulos.push({ id: `mvt:${v.nome}:n`, x: cx, y: 0.02, z: d / 2 + 0.8, texto: v.nome, forte: true });
-  });
-  const altura = Math.max(2.2, topo);
-  return { itens, rotulos, raioX: ((Math.max(n, 2) - 1) / 2) * sep + grupoL / 2 + 0.6, raioY: altura / 2 + 0.9, alvoY: altura * 0.45, az: -0.12, pol: 1.25 };
-}
-
-const VISTAS = { produtos: vistaProdutos, consultores: vistaConsultores, meses: vistaMeses, funil: vistaFunil, vendedores: vistaVendedores, metaTotal: vistaMetaTotal, metaVendTotal: vistaMetaVendTotal };
+const VISTAS = { produtos: vistaProdutos, consultores: vistaConsultores, meses: vistaMeses, funil: vistaFunil, vendedores: vistaVendedores };
 
 const suaveVolta = (t) => { const c = 1.15; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 const suave = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -312,8 +229,6 @@ export function criarArena({ canvas, camadaRotulos, semMovimento = false, compac
   geoCaixa.translate(0, 0.5, 0);
   const geoDisco = new THREE.CylinderGeometry(0.5, 0.5, 1, 72);
   geoDisco.translate(0, 0.5, 0);
-  const geoMoeda = new THREE.CylinderGeometry(0.5, 0.5, 1, 40);
-  geoMoeda.translate(0, 0.5, 0);
   const geoVidro = new THREE.BoxGeometry(1, 1, 1);
   geoVidro.translate(0, 0.5, 0);
   const geoArestas = new THREE.EdgesGeometry(geoVidro);
@@ -346,12 +261,6 @@ export function criarArena({ canvas, camadaRotulos, semMovimento = false, compac
       material = new THREE.MeshStandardMaterial({ color: def.cor, transparent: true, opacity: 0.14, roughness: 0.1, metalness: 0, depthWrite: false, side: THREE.DoubleSide });
       malha = new THREE.Mesh(geoVidro, material);
       malha.add(new THREE.LineSegments(geoArestas, new THREE.LineBasicMaterial({ color: def.cor, transparent: true, opacity: 0.7 })));
-    } else if (def.tipo === "moeda") {
-      // Moeda: metal escovado na cor da pilha, borda serrilhada (cilindro de 40 lados) — lê como dinheiro, não como bloco
-      material = new THREE.MeshStandardMaterial({ color: def.cor, metalness: 0.75, roughness: 0.28, emissive: def.cor, emissiveIntensity: 0.08, transparent: true });
-      malha = new THREE.Mesh(geoMoeda, material);
-      malha.castShadow = true;
-      malha.receiveShadow = true;
     } else {
       material = new THREE.MeshStandardMaterial({ color: def.cor, metalness: 0.22, roughness: 0.34, emissive: def.cor, emissiveIntensity: 0.1, transparent: true });
       malha = new THREE.Mesh(def.tipo === "disco" ? geoDisco : geoCaixa, material);
@@ -774,7 +683,7 @@ export function criarArena({ canvas, camadaRotulos, semMovimento = false, compac
     [...itens.values()].forEach(removerItem);
     textos.forEach(t => t.el.remove());
     textos.clear();
-    [geoCaixa, geoDisco, geoMoeda, geoVidro, geoArestas, geoPoeira, chao.geometry, chao.material, grade.geometry, grade.material, poeira.material, texturaFade, ambiente].forEach(x => x.dispose());
+    [geoCaixa, geoDisco, geoVidro, geoArestas, geoPoeira, chao.geometry, chao.material, grade.geometry, grade.material, poeira.material, texturaFade, ambiente].forEach(x => x.dispose());
     renderer.dispose();
     renderer.forceContextLoss?.();
   }
