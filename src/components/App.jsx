@@ -6970,8 +6970,6 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
   const [periodoDes, setPeriodoDes] = useState("mes"); // período do painel de desempenho: "mes" | "tudo"
   // Investido no Meta por mês (tabela meta_investimento_mensal; a regra do banco só deixa o admin ler).
   const [metaInv, setMetaInv] = useState(null);
-  // Lucro de cada venda (= coluna Lucro da ADM). Só o admin busca: o vendedor não recebe esse número no navegador.
-  const [lucroPorOrc, setLucroPorOrc] = useState(null);
   useEffect(() => {
     if (user?.role !== "admin") return;
     let vivo = true;
@@ -6979,22 +6977,6 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
       .then(({ data, error }) => { if (vivo) setMetaInv(error ? { erro: error.message } : (data || [])); });
     return () => { vivo = false; };
   }, [user?.role]);
-  // Lucro: em blocos de 1000 (limite por consulta do Supabase); refaz quando a lista de orçamentos muda.
-  useEffect(() => {
-    if (user?.role !== "admin") return;
-    let vivo = true;
-    (async () => {
-      const mapa = new Map();
-      for (let i = 0; i < 50; i++) {
-        const { data, error } = await supabase.from("orcamentos").select("id, comissao").in("status", ["Concluído", "Fazer Pedido"]).order("id").range(i * 1000, i * 1000 + 999);
-        if (error) return; // sem lucro confiável: o gráfico por vendedor não aparece
-        (data || []).forEach(r => mapa.set(r.id, Number(r.comissao) || 0));
-        if (!data || data.length < 1000) break;
-      }
-      if (vivo) setLucroPorOrc(mapa);
-    })();
-    return () => { vivo = false; };
-  }, [user?.role, orcLista.length]);
   const [convAberta, setConvAberta] = useState(null); // lead.id com a conversa completa expandida
   const [convMsgs, setConvMsgs] = useState({}); // cache { [leadId]: [{autor,texto}] }
   const [convLoading, setConvLoading] = useState(null); // leadId carregando a conversa
@@ -7524,50 +7506,6 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
     return [...porOrc.values()];
   })();
   const valorVendaLead = (l) => { const v = vendaDoLead(l); return v && !v.oculto ? v.total : 0; };
-  // 📊 Gráfico Meta mês a mês (Ale, 07-dez-2026): gasto × leads × vendas dos leads, um mês por coluna.
-  const metaMeses = (!metaInv || metaInv.erro) ? null : metaInv.map(r => {
-    const m = String(r.mes).slice(0, 7);
-    const leadsMes = mariana.filter(l => mesBRT(l.criado_em) === m);
-    const vend = vendasLeadTodos.filter(l => mesVenda(vendaDoLead(l)) === m);
-    return {
-      mes: m, ate: String(r.ate || ""), parcial: String(r.ate || "").slice(0, 7) === m && m === mesAtual,
-      gasto: Number(r.valor) || 0, leads: leadsMes.length,
-      comAnuncio: leadsMes.filter(l => l.origem_ad_id || l.ctwa_clid).length,
-      nVendas: vend.length, vendas: vend.reduce((s, l) => s + valorVendaLead(l), 0),
-    };
-  });
-  // 💰 Estimativa por vendedor (Ale, 07-dez-2026): gasto do Meta dividido pelos leads que cada um recebeu × lucro.
-  const metaVendedores = (() => {
-    if (!metaInv || metaInv.erro || !metaInv.length || !lucroPorOrc) return null;
-    const ID_DE = { Alessandro: "v1", Adelmo: "v2", Willian: "v3" };
-    const nomeC = (l) => String(l.consultor || "").trim() || "Sem consultor";
-    const calc = (mesesP) => {
-      const setM = new Set(mesesP);
-      const linhas = metaInv.filter(r => setM.has(String(r.mes).slice(0, 7)));
-      const nomes = [...new Set(["Alessandro", "Willian", "Adelmo", ...mariana.filter(l => setM.has(mesBRT(l.criado_em))).map(nomeC)])];
-      const porV = nomes.map(nome => {
-        let gasto = 0, leads = 0;
-        linhas.forEach(r => {
-          const m = String(r.mes).slice(0, 7);
-          const doMes = mariana.filter(l => mesBRT(l.criado_em) === m);
-          const meus = doMes.filter(l => nomeC(l) === nome).length;
-          if (doMes.length) gasto += (Number(r.valor) || 0) * meus / doMes.length;
-          leads += meus;
-        });
-        const vend = vendasLeadTodos.filter(l => nomeC(l) === nome && setM.has(mesVenda(vendaDoLead(l))));
-        const lucroLeads = vend.reduce((s, l) => { const v = vendaDoLead(l); return s + (v && !v.oculto ? (lucroPorOrc.get(v.id) || 0) : 0); }, 0);
-        const id = ID_DE[nome];
-        const todas = id ? orcLista.filter(o => ehVenda(o.status) && o.vendedorId === id && setM.has(mesVenda(o))) : [];
-        const lucroTodas = todas.reduce((s, o) => s + (lucroPorOrc.get(o.id) || 0), 0);
-        return { nome, gasto, leads, nVendas: vend.length, lucroLeads, nTodas: todas.length, lucroTodas };
-      }).filter(v => v.leads > 0 || v.lucroTodas > 0);
-      // Mês sem nenhum lead: o gasto não tem a quem ser dividido; aparece como "não atribuído".
-      const naoAtrib = linhas.reduce((s, r) => s + (Number(r.valor) || 0), 0) - porV.reduce((s, v) => s + v.gasto, 0);
-      return { lista: porV, naoAtrib: naoAtrib > 0.5 ? naoAtrib : 0 };
-    };
-    const todosMeses = metaInv.map(r => String(r.mes).slice(0, 7));
-    return { tudo: calc(todosMeses), mes: todosMeses.includes(mesAtual) ? calc([mesAtual]) : { lista: [], naoAtrib: 0 }, desde: todosMeses[0] };
-  })();
   const metaBloco = (() => {
     if (!metaInv) return null;
     if (metaInv.erro) return { semDado: true, msg: "Não consegui ler o gasto do Meta agora. Clique em Atualizar." };
@@ -7811,8 +7749,6 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
           )}
         </div>
       )}
-      {ehGestao && !loading && metaMeses && metaMeses.length > 0 && <GraficoMeta meses={metaMeses} isMobile={isMobile} />}
-      {ehGestao && !loading && metaVendedores && <GraficoMetaVendedores dados={metaVendedores} isMobile={isMobile} />}
       {erro && <div style={{ color: COLORS.danger, fontSize: 13, marginBottom: 14 }}>Erro: {erro}</div>}
       {loading && <div style={{ color: COLORS.textMuted, fontSize: 14 }}>Carregando…</div>}
       {!loading && listaFiltrada.length === 0 && (
@@ -9701,14 +9637,21 @@ function Contador({ valor, formato }) {
   return formato ? formato(v) : Math.round(v).toLocaleString("pt-BR");
 }
 
-const ARENA_TITULOS = { produtos: "Gôndolas × Mini Porta Palete", consultores: "Leads por consultor", meses: "Faturamento mês a mês", funil: "Funil de leads", vendedores: "Faturamento por vendedor" };
+const ARENA_TITULOS = { produtos: "Gôndolas × Mini Porta Palete", consultores: "Leads por consultor", meses: "Faturamento mês a mês", funil: "Funil de leads", vendedores: "Faturamento por vendedor", meta: "Meta Ads mês a mês", metaVend: "Meta por vendedor: gasto estimado × lucro" };
 const ARENA_LEGENDA = {
   produtos: (m, a, compacto) => `R$ vendido por linha de produto, mês da entrega · ${compacto ? "últimos 6 meses" : "mês a mês"} até ${m}/${a}`,
   consultores: (m, a) => `Leads que chegaram em ${m}/${a}, o que cada um recebeu e no que eles viraram`,
   meses: (m, a) => `Vendas concluídas por mês da entrega · até ${m}/${a}`,
   funil: (m, a) => `Leads que chegaram em ${m}/${a}`,
   vendedores: () => "Bloco cheio = realizado no mês · vidro = meta",
+  meta: (m, a, compacto) => `Gasto × leads × vendas dos leads${compacto ? " · últimos 4 meses" : ""} · cada faixa tem a sua escala`,
+  metaVend: () => "Vidro azul = gasto do Meta estimado · bloco verde = lucro das vendas dos leads · verde passando do vidro = se pagou",
 };
+// Vistas do Meta: só o admin (o gasto do Meta só ele lê, e o Painel não mostra lucro para os outros).
+const ARENA_VISTAS_META = [
+  { key: "meta", nome: "Meta mês a mês" },
+  { key: "metaVend", nome: "Meta por vendedor" },
+];
 const ARENA_VISTAS = [
   { key: "produtos", nome: "Gôndolas × MPP" },
   { key: "consultores", nome: "Consultores" },
@@ -9717,7 +9660,7 @@ const ARENA_VISTAS = [
   { key: "vendedores", nome: "Vendedores" },
 ];
 
-function Arena3D({ vista, aoTrocarVista, dados, aria, isMobile, cabecalho, legendaCheia }) {
+function Arena3D({ vista, aoTrocarVista, dados, aria, isMobile, cabecalho, legendaCheia, vistas = ARENA_VISTAS }) {
   const canvasRef = useRef(null);
   const rotulosRef = useRef(null);
   const arena = useRef(null);
@@ -9799,7 +9742,7 @@ function Arena3D({ vista, aoTrocarVista, dados, aria, isMobile, cabecalho, legen
   return (
     <div role={cheia ? "dialog" : undefined} aria-modal={cheia || undefined} aria-label={cheia ? "Gráfico 3D em tela cheia" : undefined} style={cheia ? { position: "fixed", inset: 0, zIndex: 3000, background: COLORS.bg, display: "flex", flexDirection: "column", padding: "calc(env(safe-area-inset-top, 0px) + 10px) 12px calc(env(safe-area-inset-bottom, 0px) + 10px)" } : undefined}>
       <div style={{ display: "flex", gap: 7, overflowX: "auto", paddingBottom: 8, scrollbarWidth: "none" }}>
-        {ARENA_VISTAS.map(v => <button key={v.key} aria-pressed={vista === v.key} onClick={() => aoTrocarVista(v.key)} style={pill(vista === v.key)}>{v.nome}</button>)}
+        {vistas.map(v => <button key={v.key} aria-pressed={vista === v.key} onClick={() => aoTrocarVista(v.key)} style={pill(vista === v.key)}>{v.nome}</button>)}
       </div>
       {cheia ? legendaCheia : cabecalho}
       <div style={{ position: "relative", height: altura, flex: cheia ? 1 : undefined, minHeight: 0, borderRadius: 12, overflow: "hidden", background: "radial-gradient(90% 80% at 50% 30%, rgba(245,166,35,.1), transparent 70%)" }}>
@@ -9888,124 +9831,6 @@ function AnelMeta({ pct, marca, tam = 170 }) {
   );
 }
 
-// 📊 Meta Ads mês a mês (aba Leads, só admin): uma faixa por medida, com os meses alinhados.
-// Gasto, leads e vendas têm escalas diferentes; cada faixa tem a sua (nunca dois eixos no mesmo gráfico).
-function GraficoMeta({ meses, isMobile }) {
-  const MES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
-  const dec = (v) => v.toFixed(1).replace(".", ",").replace(/,0$/, "");
-  const reais = (v) => v >= 1000 ? `R$ ${dec(v / 1000)} mil` : `R$ ${Math.round(v).toLocaleString("pt-BR")}`;
-  const lista = isMobile ? meses.slice(-4) : meses;
-  const tot = lista.reduce((t, m) => ({ gasto: t.gasto + m.gasto, leads: t.leads + m.leads, vendas: t.vendas + m.vendas, nVendas: t.nVendas + m.nVendas }), { gasto: 0, leads: 0, vendas: 0, nVendas: 0 });
-  const faixas = [
-    { k: "gasto", nome: "Gasto no Meta", cor: "#60A5FA", fmt: reais },
-    { k: "leads", nome: "Leads", cor: "#FBBF24", fmt: (v) => String(v) },
-    { k: "vendas", nome: "Vendas dos leads", cor: "#22C55E", fmt: (v) => (v > 0 ? reais(v) : "R$ 0") },
-  ];
-  const cols = { display: "grid", gridTemplateColumns: `repeat(${lista.length}, minmax(0, 1fr))`, gap: isMobile ? 6 : 12 };
-  const ult = meses[meses.length - 1];
-  return (
-    <div style={{ background: COLORS.card, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: isMobile ? "14px 12px" : 16, marginBottom: 16, fontFamily: "'DM Sans', sans-serif" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-        <div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.text }}>Meta Ads mês a mês</div>
-          <div style={{ fontSize: 11.5, color: COLORS.textDim, marginTop: 2 }}>Gasto × leads × vendas dos leads · todos os consultores{isMobile && meses.length > 4 ? " · últimos 4 meses" : ""}</div>
-        </div>
-        {ult?.ate && <div style={{ fontSize: 11.5, color: COLORS.textDim }}>gasto até {ult.ate.slice(8, 10)}/{ult.ate.slice(5, 7)}</div>}
-      </div>
-      {faixas.map(f => {
-        const max = Math.max(1, ...lista.map(m => m[f.k]));
-        return (
-          <div key={f.k} style={{ marginBottom: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, fontWeight: 700, color: COLORS.textMuted, textTransform: "uppercase", letterSpacing: ".04em", marginBottom: 4 }}>
-              <span style={{ width: 9, height: 9, borderRadius: 2, background: f.cor }} />{f.nome}
-            </div>
-            <div style={{ ...cols, alignItems: "end", height: isMobile ? 74 : 86, borderBottom: `1px solid ${COLORS.border}` }}>
-              {lista.map(m => {
-                const v = m[f.k];
-                const h = v > 0 ? Math.max(3, (v / max) * (isMobile ? 52 : 62)) : 0;
-                return (
-                  <div key={m.mes} title={`${MES[Number(m.mes.slice(5, 7)) - 1]}/${m.mes.slice(2, 4)} · ${f.nome}: ${f.fmt(v)}${f.k === "vendas" ? ` (${m.nVendas} venda${m.nVendas === 1 ? "" : "s"})` : ""}`} style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", height: "100%", minWidth: 0 }}>
-                    <span style={{ fontSize: isMobile ? 10.5 : 12, fontWeight: 700, color: v > 0 ? COLORS.text : COLORS.textDim, marginBottom: 3, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{f.fmt(v)}</span>
-                    <div style={{ width: "62%", maxWidth: 46, height: h, background: f.cor, opacity: m.parcial ? 0.55 : 1, borderRadius: "4px 4px 0 0" }} />
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
-      <div style={cols}>
-        {lista.map(m => (
-          <div key={m.mes} style={{ textAlign: "center", minWidth: 0, fontVariantNumeric: "tabular-nums" }}>
-            <div style={{ fontSize: 12.5, fontWeight: 800, color: m.parcial ? COLORS.orange : COLORS.text }}>{MES[Number(m.mes.slice(5, 7)) - 1]}/{m.mes.slice(2, 4)}{m.parcial ? "*" : ""}</div>
-            <div style={{ fontSize: isMobile ? 10 : 11, color: COLORS.textDim, marginTop: 2 }}>{m.leads ? `R$ ${Math.round(m.gasto / m.leads)}/lead` : "—"}</div>
-            <div style={{ fontSize: isMobile ? 10 : 11, color: m.vendas > 0 ? COLORS.success : COLORS.textDim, marginTop: 1 }}>{m.gasto ? `R$ ${dec(m.vendas / m.gasto)} p/ R$ 1` : "—"}</div>
-          </div>
-        ))}
-      </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 14px", marginTop: 12, paddingTop: 10, borderTop: `1px solid ${COLORS.border}`, fontSize: 12, color: COLORS.textMuted }}>
-        <span>Total{isMobile && meses.length > 4 ? " dos 4 meses" : ""}: <b style={{ color: "#60A5FA" }}>{reais(tot.gasto)}</b> gastos</span>
-        <span><b style={{ color: "#FBBF24" }}>{tot.leads}</b> leads · R$ {tot.leads ? Math.round(tot.gasto / tot.leads) : 0} por lead</span>
-        <span><b style={{ color: COLORS.success }}>{reais(tot.vendas)}</b> em {tot.nVendas} venda{tot.nVendas === 1 ? "" : "s"} · R$ {tot.gasto ? dec(tot.vendas / tot.gasto) : "0"} para cada R$ 1</span>
-      </div>
-      <div style={{ fontSize: 11, color: COLORS.textDim, marginTop: 6, lineHeight: 1.5 }}>
-        Leads = conversas que a Mariana recebeu no mês (o WhatsApp dela recebe o tráfego do Meta{(() => { const c = meses.filter(m => m.comAnuncio > 0); if (!c.length) return ""; const a = c.reduce((s, m) => s + m.comAnuncio, 0), t = c.reduce((s, m) => s + m.leads, 0); return `; desde ${MES[Number(c[0].mes.slice(5, 7)) - 1]}/${c[0].mes.slice(2, 4)}, ${a} de ${t} chegaram com a marca do anúncio`; })()}). Vendas dos leads = vendas ligadas ao lead, no mês em que fecharam. {meses.some(m => m.parcial) && "* mês em andamento."}
-      </div>
-    </div>
-  );
-}
-
-// 💰 Meta por vendedor (aba Leads, só admin): gasto estimado × lucro. Mesma escala em R$ nas duas barras.
-function GraficoMetaVendedores({ dados, isMobile }) {
-  const [per, setPer] = useState("tudo");
-  const atual = per === "mes" ? dados.mes : dados.tudo;
-  const lista = atual.lista.slice().sort((a, b) => b.gasto - a.gasto);
-  const dec = (v) => v.toFixed(1).replace(".", ",").replace(/,0$/, "");
-  const reais = (v) => v >= 1000 ? `R$ ${dec(v / 1000)} mil` : `R$ ${Math.round(v).toLocaleString("pt-BR")}`;
-  const max = Math.max(1, ...lista.flatMap(v => [v.gasto, v.lucroLeads]));
-  const barra = (v, cor) => <div style={{ height: 12, width: `${Math.max(v > 0 ? 1.5 : 0, (v / max) * 100)}%`, background: cor, borderRadius: "0 4px 4px 0" }} />;
-  return (
-    <div style={{ background: COLORS.card, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: 16, marginBottom: 16, fontFamily: "'DM Sans', sans-serif" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-        <div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.text }}>Meta por vendedor: gasto estimado × lucro</div>
-          <div style={{ fontSize: 11.5, color: COLORS.textDim, marginTop: 2 }}>{per === "mes" ? "Este mês" : `Desde ${dados.desde.slice(5, 7)}/${dados.desde.slice(0, 4)}`}</div>
-        </div>
-        <div style={{ display: "flex", gap: 6 }}>
-          {[["mes", "Este mês"], ["tudo", "Tudo"]].map(([v, lab]) => (
-            <button key={v} onClick={() => setPer(v)} style={{ padding: "4px 10px", borderRadius: 999, fontSize: 11, fontWeight: 700, cursor: "pointer", background: per === v ? COLORS.accent : COLORS.surface, color: per === v ? "#000" : COLORS.textMuted, border: `1px solid ${per === v ? COLORS.accent : COLORS.border}` }}>{lab}</button>
-          ))}
-        </div>
-      </div>
-      <div style={{ display: "flex", gap: 14, fontSize: 11.5, color: COLORS.textMuted, marginBottom: 10, flexWrap: "wrap" }}>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><span style={{ width: 10, height: 10, borderRadius: 2, background: "#60A5FA" }} />Gasto no Meta (estimado)</span>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><span style={{ width: 10, height: 10, borderRadius: 2, background: "#22C55E" }} />Lucro das vendas dos leads</span>
-      </div>
-      {!lista.length ? <div style={{ fontSize: 13, color: COLORS.textDim }}>Sem gasto do Meta gravado neste período.</div> : lista.map(v => (
-        <div key={v.nome} style={{ padding: "10px 0", borderTop: `1px solid ${COLORS.border}` }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
-            <b style={{ color: COLORS.text, fontSize: 14 }}>{v.nome}</b>
-            <span style={{ fontSize: 12, color: v.gasto ? (v.lucroLeads >= v.gasto ? COLORS.success : COLORS.danger) : COLORS.textDim, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
-              {v.gasto ? `lucro de R$ ${(() => { const r = v.lucroLeads / v.gasto; return r > 0 && r < 1 ? r.toFixed(2).replace(".", ",") : dec(r); })()} para cada R$ 1 do Meta` : "—"}
-            </span>
-          </div>
-          {[["#60A5FA", v.gasto, `${reais(v.gasto)} · ${v.leads} lead${v.leads === 1 ? "" : "s"}`], ["#22C55E", v.lucroLeads, `${reais(v.lucroLeads)} · ${v.nVendas} venda${v.nVendas === 1 ? "" : "s"} de lead`]].map(([cor, val, txt], i) => (
-            <div key={i} style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "minmax(0, 1fr) 15em", alignItems: "center", gap: isMobile ? 2 : 10, marginTop: i ? (isMobile ? 6 : 4) : 0 }}>
-              <div style={{ background: COLORS.bg, borderRadius: 4 }}>{barra(val, cor)}</div>
-              <span style={{ fontSize: 12, color: COLORS.text, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontVariantNumeric: "tabular-nums", textAlign: isMobile ? "left" : "right", order: isMobile ? -1 : 0 }}>{txt}</span>
-            </div>
-          ))}
-          <div style={{ fontSize: 11.5, color: COLORS.textDim, marginTop: 5 }}>Lucro de todas as vendas dele no período (qualquer canal): <b style={{ color: COLORS.textMuted }}>{reais(v.lucroTodas)}</b> em {v.nTodas} venda{v.nTodas === 1 ? "" : "s"}</div>
-        </div>
-      ))}
-      {atual.naoAtrib > 0 && <div style={{ fontSize: 12, color: COLORS.textMuted, padding: "8px 0", borderTop: `1px solid ${COLORS.border}` }}>Gasto sem vendedor (mês sem nenhum lead): <b>{reais(atual.naoAtrib)}</b></div>}
-      <div style={{ fontSize: 11, color: COLORS.textDim, marginTop: 8, lineHeight: 1.5, borderTop: `1px solid ${COLORS.border}`, paddingTop: 8 }}>
-        Estimativa: o gasto de cada mês é dividido entre os vendedores na proporção dos leads que cada um recebeu da Mariana. Lucro = o mesmo da coluna Lucro da aba ADM. "Vendas de lead" são só as ligadas ao lead (telefone ou botão Vincular).
-      </div>
-    </div>
-  );
-}
-
 // ─── PAINEL (dashboard) — 1ª aba do sistema ───
 // Só LEITURA, dados reais. Faturamento = orçamentos Concluídos agrupados pelo mês
 // da ENTREGA (igual ADM/Gráficos). Funil = mariana_leads casado com orçamentos por
@@ -10025,6 +9850,16 @@ function PainelPage({ user, irPara }) {
   const [erro, setErro] = useState(false);
   const [vista3D, setVista3D] = useState("produtos");
   const isMobile = useIsMobile();
+  const ehAdmin = user?.role === "admin";
+  // Gasto do Meta por mês (tabela meta_investimento_mensal: a regra do banco só deixa o admin ler).
+  const [metaInv, setMetaInv] = useState(null);
+  useEffect(() => {
+    if (!ehAdmin) return;
+    let vivo = true;
+    supabase.from("meta_investimento_mensal").select("mes, valor, ate").order("mes")
+      .then(({ data, error }) => { if (vivo && !error) setMetaInv(data || []); });
+    return () => { vivo = false; };
+  }, [ehAdmin]);
 
   useEffect(() => {
     if (!user) return;
@@ -10053,7 +9888,8 @@ function PainelPage({ user, irPara }) {
         // Vendas: todos os papéis leem pela função, que já traz o R$ por linha de produto (sem custo).
         buscarTudo((de, ate) => supabase.rpc("painel_orcamentos_resumo").select("id, data_entrega, data, total, frete, vendedor_id, cliente_estado, v_gondola, v_mpp, v_outros").eq("status", "Concluído").order("id").range(de, ate)),
         buscarTudo((de, ate) => supabase.from("mariana_leads").select("id, telefone, criado_em, status_atendimento, consultor").order("id").range(de, ate)),
-        buscarTudo((de, ate) => fonteOrc("id, cliente_telefone, status, data, lead_id, total, data_entrega, vendedor_id, cliente_estado").order("id").range(de, ate)),
+        // Admin: + fechado_em e comissao (lucro, = coluna Lucro da ADM) para as vistas do Meta. Os outros papéis não recebem.
+        buscarTudo((de, ate) => fonteOrc("id, cliente_telefone, status, data, lead_id, total, data_entrega, vendedor_id, cliente_estado" + (user?.role === "admin" ? ", fechado_em, comissao" : "")).order("id").range(de, ate)),
       ]);
       if (!vivo) return;
       // timestamptz vem em UTC: orçamento das 21h de Brasília no último dia do mês caía no mês seguinte.
@@ -10069,15 +9905,20 @@ function PainelPage({ user, irPara }) {
       // Mesma regra das vendas: o orçamento RS do Ale fica fora para todos.
       const todos = o.linhas.filter(x => !isOrcamentoRsOculto(x)).map(x => ({
         status: String(x.status || ""), total: Number(x.total) || 0, ts: Date.parse(x.data), data: dataLocal(x.data),
+        id: x.id, vendedorId: x.vendedor_id || "", lucro: Number(x.comissao) || 0,
+        // mês da venda: quando fechou → entrega → data do orçamento (mesma regra da etapa Vendas da aba Leads)
+        mesVenda: x.fechado_em ? mesBRT(x.fechado_em) : x.data_entrega ? String(x.data_entrega).slice(0, 7) : dataLocal(x.data).slice(0, 7),
       }));
+      const porIdOrc = new Map(todos.map(t => [t.id, t]));
       const map = new Map();
       o.linhas.filter(r => !isOrcamentoRsOculto(r)).forEach(r => {
         const ts = Date.parse(r.data); if (Number.isNaN(ts)) return;
         // Orçamento ligado a um lead (lead_id) conta só para ele; os outros casam pelo telefone (mesma regra da aba Leads)
         const f = r.lead_id != null ? "lead:" + Number(r.lead_id) : fone8Casa(r.cliente_telefone);
         if (r.lead_id == null && f.length !== 8) return;
-        const e = map.get(f) || { orc: [], venda: [] };
-        e.orc.push(ts); if (String(r.status) === "Concluído" || String(r.status) === "Fazer Pedido") e.venda.push(ts); // mesma regra da aba Leads
+        const e = map.get(f) || { orc: [], venda: [], vendas: [] };
+        e.orc.push(ts);
+        if (String(r.status) === "Concluído" || String(r.status) === "Fazer Pedido") { e.venda.push(ts); e.vendas.push(porIdOrc.get(r.id)); } // mesma regra da aba Leads
         map.set(f, e);
       });
       setErro(c.erro || l.erro || o.erro);
@@ -10198,6 +10039,58 @@ function PainelPage({ user, irPara }) {
     const fim = fimJanela.get(l.id);
     return (tipo === "venda" ? e.venda : e.orc).some(ts => ts >= corte && (fim == null || ts < fim));
   };
+  // 📣 Vistas do Meta (só admin, 07-dez-2026): gasto × leads × vendas dos leads e gasto estimado por vendedor × lucro.
+  // Venda do lead = a mesma regra do converteu acima (vínculo gravado, senão telefone na janela do lead).
+  const vendaDoLeadP = (l) => {
+    const pega = (lista) => (lista || []).filter(Boolean).sort((a, b) => b.ts - a.ts)[0] || null;
+    const lig = orcMap.get("lead:" + Number(l.id));
+    if (lig && lig.vendas?.length) return pega(lig.vendas);
+    const e = orcMap.get(fone8(l.telefone)); if (!e) return null;
+    const corte = Date.parse(l.criado_em) - 86400000, fim = fimJanela.get(l.id);
+    return pega((e.vendas || []).filter(v => v && v.ts >= corte && (fim == null || v.ts < fim)));
+  };
+  const temMeta = ehAdmin && Array.isArray(metaInv) && metaInv.length > 0;
+  // Uma venda conta uma vez: se dois leads (mesmo telefone) casam com ela, fica com o lead mais novo (igual à aba Leads).
+  const vendasLeadP = !temMeta ? [] : (() => {
+    const porOrc = new Map();
+    leads.forEach(l => {
+      const v = vendaDoLeadP(l); if (!v) return;
+      const atual = porOrc.get(v.id);
+      if (!atual || Date.parse(l.criado_em) > Date.parse(atual.l.criado_em)) porOrc.set(v.id, { l, v });
+    });
+    return [...porOrc.values()];
+  })();
+  const mesHoje = mesStr(_hoje.getFullYear(), _hoje.getMonth());
+  const metaMesesP = !temMeta ? [] : metaInv.map(r => {
+    const m = String(r.mes).slice(0, 7);
+    const vend = vendasLeadP.filter(x => x.v.mesVenda === m);
+    return {
+      mes: m, lab: `${MES_CURTO[Number(m.slice(5, 7)) - 1]}/${m.slice(2, 4)}`, parcial: m === mesHoje, ate: String(r.ate || ""),
+      gasto: Number(r.valor) || 0, leads: leads.filter(l => mesBRT(l.criado_em) === m).length,
+      nVendas: vend.length, vendas: vend.reduce((s, x) => s + x.v.total, 0),
+    };
+  });
+  // Estimativa: o gasto de cada mês é dividido pela proporção de leads que cada consultor recebeu (rodízio).
+  const metaVendP = !metaMesesP.length ? [] : (() => {
+    const ID_DE = { Alessandro: "v1", Adelmo: "v2", Willian: "v3" };
+    const nomeC = (l) => String(l.consultor || "").trim() || "Sem consultor";
+    const setM = new Set(metaMesesP.map(m => m.mes));
+    const nomes = [...new Set(["Willian", "Alessandro", "Adelmo", ...leads.filter(l => setM.has(mesBRT(l.criado_em))).map(nomeC)])];
+    return nomes.map(nome => {
+      let gasto = 0, nLeads = 0;
+      metaMesesP.forEach(m => {
+        const doMes = leads.filter(l => mesBRT(l.criado_em) === m.mes);
+        const meus = doMes.filter(l => nomeC(l) === nome).length;
+        if (doMes.length) gasto += m.gasto * meus / doMes.length;
+        nLeads += meus;
+      });
+      const vend = vendasLeadP.filter(x => nomeC(x.l) === nome && setM.has(x.v.mesVenda));
+      const id = ID_DE[nome];
+      const todas = id ? todosOrc.filter(t => (t.status === "Concluído" || t.status === "Fazer Pedido") && t.vendedorId === id && setM.has(t.mesVenda)) : [];
+      return { nome, gasto, leads: nLeads, nVendas: vend.length, lucroLeads: vend.reduce((s, x) => s + x.v.lucro, 0), nTodas: todas.length, lucroTodas: todas.reduce((s, t) => s + t.lucro, 0) };
+    }).filter(v => v.leads > 0 || v.lucroTodas > 0);
+  })();
+  const metaNaoAtrib = metaMesesP.reduce((s, m) => s + m.gasto, 0) - metaVendP.reduce((s, v) => s + v.gasto, 0);
   const leadsMes = leads.filter(noMes);
   const fTotal = leadsMes.length;
   const fOrc = leadsMes.filter(l => converteu(l, "orc")).length;
@@ -10257,6 +10150,10 @@ function PainelPage({ user, irPara }) {
     { key: "gondola", nome: "Gôndolas", cor: "#3B82F6" },
     { key: "mpp", nome: "Mini Porta Palete", cor: "#F5A623" },
   ];
+  // Sem os dados do Meta (não admin / ainda carregando), uma vista Meta escolhida volta para a 1ª vista.
+  const vistaOk = temMeta || !vista3D.startsWith("meta") ? vista3D : "produtos";
+  const LEG_META = [{ nome: "Gasto no Meta", cor: "#60A5FA" }, { nome: "Leads", cor: "#FBBF24" }, { nome: "Vendas dos leads", cor: "#22C55E" }];
+  const LEG_META_VEND = [{ nome: "Gasto do Meta (estimado)", cor: "#60A5FA" }, { nome: "Lucro das vendas dos leads", cor: "#22C55E" }];
   const dados3D = {
     produtos: serie.map(s => ({ lab: s.lab, a: s.a, gondola: s.gondola, mpp: s.mpp })),
     linhas: LINHAS_PROD,
@@ -10265,6 +10162,8 @@ function PainelPage({ user, irPara }) {
     meses: serie,
     funil,
     vendedores: porVendedor.map(v => ({ nome: v.nome, cor: v.cor, meta: v.meta, valor: v.valor })),
+    metaMeses: metaMesesP,
+    metaVend: metaVendP,
   };
   const aria3D = "Gráfico 3D interativo. " + ({
     produtos: "Gôndolas e Mini Porta Palete por mês: " + serie.map(s => `${s.lab} gôndolas ${fmtMoney(s.gondola)}, MPP ${fmtMoney(s.mpp)}`).join("; "),
@@ -10272,7 +10171,9 @@ function PainelPage({ user, irPara }) {
     meses: "Faturamento mês a mês: " + serie.map(s => `${s.lab} ${fmtMoney(s.y)}`).join(", "),
     funil: "Funil de leads: " + funil.map(f => `${f.nm} ${f.v}`).join(", "),
     vendedores: "Faturamento por vendedor: " + porVendedor.map(v => `${v.nome} ${fmtMoney(v.valor)} de ${fmtMoney(v.meta)} de meta`).join("; "),
-  })[vista3D];
+    meta: "Meta mês a mês: " + metaMesesP.map(m => `${m.lab} gasto ${fmtMoney(m.gasto)}, ${m.leads} leads, vendas dos leads ${fmtMoney(m.vendas)}`).join("; "),
+    metaVend: "Meta por vendedor: " + metaVendP.map(v => `${v.nome} gasto estimado ${fmtMoney(v.gasto)}, lucro das vendas dos leads ${fmtMoney(v.lucroLeads)}`).join("; "),
+  })[vistaOk];
   const milhar = (v) => v >= 999500 ? decimal(v / 1e6) + " mi" : v >= 9950 ? Math.round(v / 1000) + "k" : v >= 1000 ? decimal(v / 1000) + "k" : String(Math.round(v));
   // Grade dos meses sem fileira pela metade: até 8 numa linha (3 no celular, últimos 6), senão 2 linhas iguais.
   const gradeMeses = isMobile ? serie.slice(-6) : (serie.length > 8 && serie.length % 2 ? serie.slice(1) : serie);
@@ -10466,16 +10367,18 @@ function PainelPage({ user, irPara }) {
           </div>
 
           <div className="p3d-entrar" style={{ ...cardPalco, animationDelay: "120ms" }}>
-            <Arena3D vista={vista3D} aoTrocarVista={setVista3D} dados={dados3D} aria={aria3D} isMobile={isMobile} cabecalho={(
+            <Arena3D vista={vistaOk} aoTrocarVista={setVista3D} dados={dados3D} aria={aria3D} isMobile={isMobile} vistas={temMeta ? [...ARENA_VISTAS, ...ARENA_VISTAS_META] : ARENA_VISTAS} cabecalho={(
               <div style={{ margin: "4px 0 10px" }}>
-                <h2 style={h2}>{ARENA_TITULOS[vista3D]}</h2>
-                <p style={{ ...capS, margin: "0 0 8px" }}>{ARENA_LEGENDA[vista3D](MES_NOMES[mes], ano, isMobile)}</p>
+                <h2 style={h2}>{ARENA_TITULOS[vistaOk]}</h2>
+                <p style={{ ...capS, margin: "0 0 8px" }}>{ARENA_LEGENDA[vistaOk](MES_NOMES[mes], ano, isMobile)}</p>
                 {vista3D === "consultores" && legenda(SERIES_LEAD)}
                 {vista3D === "produtos" && legenda(LINHAS_PROD)}
+                {vista3D === "meta" && legenda(LEG_META)}
+                {vista3D === "metaVend" && legenda(LEG_META_VEND)}
               </div>
             )} legendaCheia={(
               <div style={{ margin: "2px 0 8px" }}>
-                {vista3D === "consultores" ? legenda(SERIES_LEAD) : vista3D === "produtos" ? legenda(LINHAS_PROD) : <p style={{ ...capS, margin: 0 }}>{ARENA_LEGENDA[vista3D](MES_NOMES[mes], ano, isMobile)}</p>}
+                {vista3D === "consultores" ? legenda(SERIES_LEAD) : vista3D === "produtos" ? legenda(LINHAS_PROD) : vista3D === "meta" ? legenda(LEG_META) : vista3D === "metaVend" ? legenda(LEG_META_VEND) : <p style={{ ...capS, margin: 0 }}>{ARENA_LEGENDA[vista3D](MES_NOMES[mes], ano, isMobile)}</p>}
               </div>
             )} />
 
@@ -10553,6 +10456,52 @@ function PainelPage({ user, irPara }) {
                     ))}
                   </div>
                   <p style={{ ...capS, margin: "10px 0 0" }}>Conversão: <b style={{ color: "#22C55E" }}>{pctBR(conv)}</b> dos leads viraram venda · dos que viraram orçamento, <b style={{ color: "#22C55E" }}>{pctBR(fOrc ? fVenda / fOrc : 0)}</b> fecharam</p>
+                </>
+              )}
+              {vista3D === "meta" && temMeta && (() => {
+                const ms = isMobile ? metaMesesP.slice(-4) : metaMesesP;
+                const t = ms.reduce((a, m) => ({ g: a.g + m.gasto, l: a.l + m.leads, v: a.v + m.vendas, n: a.n + m.nVendas }), { g: 0, l: 0, v: 0, n: 0 });
+                const ret = (v, g) => g ? `R$ ${decimal(v / g)} p/ R$ 1` : "—";
+                const ult = metaMesesP[metaMesesP.length - 1];
+                const comCols = ms.length <= (isMobile ? 2 : 8) ? ms.length : (isMobile ? 2 : Math.ceil(ms.length / 2));
+                return (
+                  <>
+                    <div style={{ display: "grid", gridTemplateColumns: `repeat(${comCols}, minmax(0, 1fr))`, gap: 8 }}>
+                      {ms.map(m => (
+                        <div key={m.mes} style={{ background: COLORS.bg, border: `1px solid ${m.parcial ? COLORS.orange : COLORS.border}`, borderRadius: 10, padding: "8px 10px", fontFamily: "'DM Sans', sans-serif", fontVariantNumeric: "tabular-nums" }}>
+                          <div style={{ color: m.parcial ? COLORS.orange : COLORS.textMuted, fontSize: 11.5, fontWeight: 600, marginBottom: 3 }}>{m.lab}{m.parcial ? " (parcial)" : ""}</div>
+                          <div style={{ color: "#60A5FA", fontSize: 13, fontWeight: 700 }}>{fmtMoney(m.gasto)}</div>
+                          <div style={{ color: "#FBBF24", fontSize: 12.5, fontWeight: 700 }}>{m.leads} lead{m.leads === 1 ? "" : "s"} <span style={{ color: COLORS.textDim, fontWeight: 500 }}>· {m.leads ? fmtMoney(m.gasto / m.leads) : "—"}/lead</span></div>
+                          <div style={{ color: "#22C55E", fontSize: 12.5, fontWeight: 700 }}>{fmtMoney(m.vendas)} <span style={{ color: COLORS.textDim, fontWeight: 500 }}>· {m.nVendas} venda{m.nVendas === 1 ? "" : "s"}</span></div>
+                          <div style={{ color: m.vendas > m.gasto ? COLORS.success : COLORS.textDim, fontSize: 11.5, marginTop: 2 }}>{ret(m.vendas, m.gasto)}</div>
+                        </div>
+                      ))}
+                    </div>
+                    <p style={{ ...capS, margin: "12px 0 0", color: COLORS.textMuted }}>
+                      Total{isMobile && metaMesesP.length > 4 ? " dos 4 meses" : ""}: <b style={{ color: "#60A5FA" }}>{fmtMoney(t.g)}</b> no Meta · <b style={{ color: "#FBBF24" }}>{t.l}</b> leads ({t.l ? fmtMoney(t.g / t.l) : "—"} por lead) · <b style={{ color: "#22C55E" }}>{fmtMoney(t.v)}</b> em {t.n} venda{t.n === 1 ? "" : "s"} de lead ({ret(t.v, t.g)}){ult?.ate ? ` · gasto até ${ult.ate.slice(8, 10)}/${ult.ate.slice(5, 7)}` : ""}
+                    </p>
+                    <p style={{ ...capS, margin: "6px 0 0" }}>Leads = conversas que a Mariana recebeu (o WhatsApp dela recebe o tráfego do Meta). Vendas dos leads = vendas ligadas ao lead (telefone ou botão Vincular), no mês em que fecharam. O gasto é atualizado toda sexta.</p>
+                  </>
+                );
+              })()}
+              {vista3D === "metaVend" && temMeta && (
+                <>
+                  <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(${isMobile ? 240 : 220}px, 1fr))`, gap: 12 }}>
+                    {metaVendP.slice().sort((a, b) => b.gasto - a.gasto).map((v, i) => {
+                      const r = v.gasto ? v.lucroLeads / v.gasto : 0;
+                      return (
+                        <CartaoTilt key={v.nome} atraso={i * 90} estilo={{ background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: "12px 14px", fontFamily: "'DM Sans', sans-serif", fontVariantNumeric: "tabular-nums" }}>
+                          <div style={{ color: COLORS.text, fontSize: 14, fontWeight: 700 }}>{v.nome}</div>
+                          <div style={{ color: "#60A5FA", fontSize: 13, fontWeight: 700, marginTop: 4 }}>Meta (estimado): {fmtMoney(v.gasto)} <span style={{ color: COLORS.textDim, fontWeight: 500 }}>· {v.leads} lead{v.leads === 1 ? "" : "s"}</span></div>
+                          <div style={{ color: "#22C55E", fontSize: 13, fontWeight: 700 }}>Lucro dos leads: {fmtMoney(v.lucroLeads)} <span style={{ color: COLORS.textDim, fontWeight: 500 }}>· {v.nVendas} venda{v.nVendas === 1 ? "" : "s"}</span></div>
+                          <div style={{ color: v.gasto ? (r >= 1 ? COLORS.success : COLORS.danger) : COLORS.textDim, fontSize: 12.5, fontWeight: 700, marginTop: 3 }}>{v.gasto ? `R$ ${r > 0 && r < 1 ? r.toFixed(2).replace(".", ",") : decimal(r)} de lucro para cada R$ 1 do Meta` : "—"}</div>
+                          <div style={{ color: COLORS.textDim, fontSize: 11.5, marginTop: 4 }}>Lucro de todas as vendas dele (qualquer canal): <b style={{ color: COLORS.textMuted }}>{fmtMoney(v.lucroTodas)}</b> em {v.nTodas} venda{v.nTodas === 1 ? "" : "s"}</div>
+                        </CartaoTilt>
+                      );
+                    })}
+                  </div>
+                  {metaNaoAtrib > 0.5 && <p style={{ ...capS, margin: "10px 0 0", color: COLORS.textMuted }}>Gasto sem vendedor (mês sem nenhum lead): {fmtMoney(metaNaoAtrib)}</p>}
+                  <p style={{ ...capS, margin: "10px 0 0" }}>Estimativa desde {metaMesesP[0]?.lab}: o gasto de cada mês é dividido entre os vendedores na proporção dos leads que cada um recebeu da Mariana. Lucro = o mesmo da coluna Lucro da aba ADM. Só você vê esta vista.</p>
                 </>
               )}
               {vista3D === "vendedores" && (

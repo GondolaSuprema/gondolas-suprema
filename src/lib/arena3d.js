@@ -129,7 +129,69 @@ function vistaProdutos({ produtos, linhas }, compacto) {
   return { itens, rotulos, raioX: Math.sin(meio) * R + (compacto ? 0.6 : 1), raioY: ALT_MAX / 2 + 0.9, alvoY: 1.9, az: compacto ? -0.12 : -0.24, pol: 1.28 };
 }
 
-const VISTAS = { produtos: vistaProdutos, consultores: vistaConsultores, meses: vistaMeses, funil: vistaFunil, vendedores: vistaVendedores };
+// Meta mês a mês (só admin): 3 faixas em profundidade — gasto na frente, leads no meio, vendas dos leads
+// atrás. R$ e quantidade não se comparam, então CADA FAIXA tem a sua escala (o maior da faixa = mesma
+// altura) e o valor exato vai escrito em cima de cada bloco.
+function vistaMeta({ metaMeses }, compacto) {
+  const meses = compacto ? metaMeses.slice(-4) : metaMeses;
+  const reais = (n) => (n < 0.5 ? "R$ 0" : "R$ " + milhar(n));
+  const FAIXAS = [
+    { k: "gasto", nome: "Gasto", cor: "#60A5FA", tipo: "caixa", fmt: reais },
+    { k: "leads", nome: "Leads", cor: "#FBBF24", tipo: "disco", fmt: (n) => inteiro(n) },
+    { k: "vendas", nome: "Vendas", cor: "#22C55E", tipo: "caixa", fmt: reais },
+  ];
+  const passo = compacto ? 1.3 : 1.75, sepZ = compacto ? 2.1 : 2.7, w = compacto ? 0.6 : 0.78;
+  const largura = (meses.length - 1) * passo;
+  const alt = ALT_MAX * 0.5;
+  const itens = [], rotulos = [];
+  FAIXAS.forEach((f, fi) => {
+    const z = (1 - fi) * sepZ; // gasto mais perto da câmera
+    const max = Math.max(1, ...meses.map(m => m[f.k] || 0));
+    itens.push({ id: `mt:${f.k}:trilho`, tipo: "caixa", x: 0, y: 0, z, w: largura + w + 0.7, d: w + 0.45, h: 0.04, cor: "#26262C", cresce: "xz", semEscolha: true, atraso: fi * 90 });
+    // Nome da faixa na ponta direita: na esquerda o 1º bloco da frente cobria o nome das faixas de trás.
+    rotulos.push({ id: `mt:${f.k}:n`, x: largura / 2 + w / 2 + (compacto ? 0.95 : 1.25), y: 0.05, z, texto: f.nome, forte: true });
+    meses.forEach((m, i) => {
+      const v = m[f.k] || 0;
+      const extra = f.k === "leads" ? (m.gasto && v ? ` · ${moeda(m.gasto / v)} por lead` : "")
+        : f.k === "vendas" ? ` · ${m.nVendas} venda${m.nVendas === 1 ? "" : "s"}${m.gasto ? ` · R$ ${decimal(v / m.gasto)} por R$ 1` : ""}` : "";
+      itens.push({
+        id: `mt:${f.k}:${m.mes}`, tipo: f.tipo, x: -largura / 2 + i * passo, y: 0.04, z, w, d: w,
+        h: Math.max(MIN_ALT, (v / max) * alt), cor: f.cor, valor: v, fmt: f.fmt,
+        detalhe: `${m.lab} · ${f.k === "leads" ? "Leads: " + inteiro(v) : (f.k === "gasto" ? "Gasto no Meta: " : "Vendas dos leads: ") + moeda(v)}${extra}`,
+        atraso: 120 + fi * 160 + i * 60,
+      });
+    });
+  });
+  meses.forEach((m, i) => rotulos.push({ id: `mt:${m.mes}:lab`, x: -largura / 2 + i * passo, y: 0.02, z: sepZ + w / 2 + 0.55, texto: m.lab + (m.parcial ? "*" : ""), forte: !!m.parcial, discreto: !m.parcial }));
+  // Câmera alta (pol menor): de cima dá para ver as 3 faixas sem a da frente esconder as de trás.
+  return { itens, rotulos, raioX: largura / 2 + w + (compacto ? 1.3 : 1.7), raioY: sepZ * 1.25 + 0.8, alvoY: alt * 0.3, az: compacto ? -0.18 : -0.3, pol: compacto ? 0.66 : 0.82 };
+}
+
+// Meta por vendedor (só admin): torre de VIDRO azul = gasto estimado no Meta; bloco VERDE dentro = lucro
+// das vendas dos leads dele. Mesma escala em R$: verde passando do vidro = o anúncio se pagou.
+function vistaMetaVend({ metaVend }, compacto) {
+  const n = metaVend.length;
+  const max = Math.max(1, ...metaVend.flatMap(v => [v.gasto, v.lucroLeads])) * 1.05;
+  const w = compacto ? 1.1 : 1.4, sep = compacto ? 2.3 : 3.4;
+  const itens = [], rotulos = [];
+  metaVend.forEach((v, i) => {
+    const x = (i - (n - 1) / 2) * sep;
+    const altG = Math.max(MIN_ALT, (v.gasto / max) * ALT_MAX);
+    const altL = Math.max(MIN_ALT, (v.lucroLeads / max) * ALT_MAX);
+    const ret = v.gasto ? v.lucroLeads / v.gasto : 0;
+    itens.push({ id: `mv:${v.nome}:gasto`, tipo: "vidro", x, y: 0.01, z: 0, w: w + 0.34, d: w + 0.34, h: altG, cor: "#60A5FA", detalhe: `${v.nome}: gasto estimado no Meta ${moeda(v.gasto)} (${inteiro(v.leads)} leads)`, atraso: i * 130 });
+    itens.push({
+      id: `mv:${v.nome}:lucro`, tipo: "caixa", x, y: 0.01, z: 0, w, d: w, h: altL, cor: ret >= 1 ? "#22C55E" : "#15803D",
+      valor: v.lucroLeads, fmt: (q) => `lucro ${moeda(q)}\nMeta ${moeda(v.gasto)}`, rotuloY: Math.max(altG, altL) + 0.15,
+      detalhe: `${v.nome}: lucro ${moeda(v.lucroLeads)} em ${v.nVendas} venda${v.nVendas === 1 ? "" : "s"} de lead · R$ ${ret > 0 && ret < 1 ? ret.toFixed(2).replace(".", ",") : decimal(ret)} para cada R$ 1 do Meta`,
+      atraso: 160 + i * 130,
+    });
+    rotulos.push({ id: `mv:${v.nome}:n`, x, y: 0.02, z: (w + 0.34) / 2 + 0.45, texto: v.nome, forte: true });
+  });
+  return { itens, rotulos, raioX: ((Math.max(n, 2) - 1) / 2) * sep + w + 0.4, raioY: ALT_MAX / 2 + 1.1, alvoY: 2.1, az: -0.3, pol: 1.25 };
+}
+
+const VISTAS = { produtos: vistaProdutos, consultores: vistaConsultores, meses: vistaMeses, funil: vistaFunil, vendedores: vistaVendedores, meta: vistaMeta, metaVend: vistaMetaVend };
 
 const suaveVolta = (t) => { const c = 1.15; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 const suave = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
