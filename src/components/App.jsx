@@ -10057,7 +10057,7 @@ function MetaDashboard({ d, per, isMobile, aoEscolher, mesAberto }) {
         {/* C + D: faixa dourada e ranking de lucro */}
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ ...tile, background: `linear-gradient(135deg, ${MD.ouroClaro}, ${MD.ouro} 55%, ${MD.bronze})`, border: "none", color: "#17120A", display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, textAlign: "center", padding: "16px 10px" }}>
-            {[[String(d.leads), "Leads"], [d.leads ? `R$ ${Math.round(d.gasto / d.leads).toLocaleString("pt-BR")}` : "—", "Custo por lead"], [String(d.nVendas), "Vendas"]].map(([v, l]) => (
+            {[[String(d.leads), "Leads"], [d.leads && !semGastoMeta ? `R$ ${Math.round(d.gasto / d.leads).toLocaleString("pt-BR")}` : "—", "Custo por lead"], [String(d.nVendas), "Vendas"]].map(([v, l]) => (
               <div key={l} style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 22, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>{v}</div>
                 <div style={{ fontSize: 12.5, fontWeight: 600 }}>{l}</div>
