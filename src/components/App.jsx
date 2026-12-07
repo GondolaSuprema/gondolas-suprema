@@ -9735,19 +9735,17 @@ function Contador({ valor, formato }) {
   return formato ? formato(v) : Math.round(v).toLocaleString("pt-BR");
 }
 
-const ARENA_TITULOS = { produtos: "Gôndolas × Mini Porta Palete", consultores: "Leads por consultor", meses: "Faturamento mês a mês", funil: "Funil de leads", vendedores: "Faturamento por vendedor" };
+const ARENA_TITULOS = { produtos: "Gôndolas × Mini Porta Palete", consultores: "Leads por consultor", meses: "Faturamento mês a mês", vendedores: "Faturamento por vendedor" };
 const ARENA_LEGENDA = {
   produtos: (m, a, compacto) => `R$ vendido por linha de produto, mês da entrega · ${compacto ? "últimos 6 meses" : "mês a mês"} até ${m}/${a}`,
   consultores: (m, a) => `Leads que chegaram em ${m}/${a}, o que cada um recebeu e no que eles viraram`,
   meses: (m, a) => `Vendas concluídas por mês da entrega · até ${m}/${a}`,
-  funil: (m, a) => `Leads que chegaram em ${m}/${a}`,
   vendedores: () => "Bloco cheio = realizado no mês · vidro = meta",
 };
 const ARENA_VISTAS = [
   { key: "produtos", nome: "Gôndolas × MPP" },
   { key: "consultores", nome: "Consultores" },
   { key: "meses", nome: "Mês a mês" },
-  { key: "funil", nome: "Funil" },
   { key: "vendedores", nome: "Vendedores" },
 ];
 
@@ -10212,9 +10210,6 @@ function PainelPage({ user, irPara }) {
   const curCmp = corte ? fatDeMes(ano, mes, corte) : cur;
   const antCmp = corte ? fatDeMes(prev.a, prev.m, corte) : ant;
   const vsTxt = corte ? `vs 1 a ${corte} de ${MES_CURTO[prev.m]}` : "vs mês anterior";
-  const ticket = cur.pedidos ? cur.fat / cur.pedidos : 0;
-  const ticketCmp = curCmp.pedidos ? curCmp.fat / curCmp.pedidos : 0;
-  const ticketAntCmp = antCmp.pedidos ? antCmp.fat / antCmp.pedidos : 0;
 
   // Orçamentos feitos (todos os status), pela data do orçamento.
   const diaDe = (t) => Number(t.data.slice(8, 10));
@@ -10228,7 +10223,7 @@ function PainelPage({ user, irPara }) {
   const serie12 = (() => {
     let a = ano, m = mes; const seq = [];
     for (let i = 0; i < 12; i++) { seq.unshift({ a, m }); const p = m === 0 ? { a: a - 1, m: 11 } : { a, m: m - 1 }; a = p.a; m = p.m; }
-    return seq.map(({ a, m }) => { const f = fatDeMes(a, m); return { lab: MES_CURTO[m], a, y: f.fat, gondola: f.gondola, mpp: f.mpp, pedidos: f.pedidos, orcs: orcDoMesDe(a, m).length }; });
+    return seq.map(({ a, m }) => { const f = fatDeMes(a, m); return { lab: MES_CURTO[m], a, y: f.fat, gondola: f.gondola, mpp: f.mpp, pedidos: f.pedidos, orcs: orcDoMesDe(a, m).length, leads: leads.filter(l => { const d = new Date(l.criado_em); return d.getFullYear() === a && d.getMonth() === m; }).length }; });
   })();
   // A série começa no 1º mês com venda (no mínimo 3 meses): antes disso não havia vendas no sistema e os
   // meses zerados só ocupavam espaço no gráfico e achatavam as linhas dos cartões.
@@ -10260,14 +10255,15 @@ function PainelPage({ user, irPara }) {
   const primeiroNome = String(user?.name || "").trim().split(/\s+/)[0] || "";
   const leadsPendentes = leads.filter(l => (l.status_atendimento || "pendente") === "pendente" && (verTodosLeads || String(l.consultor || "").trim() === primeiroNome)).length;
 
-  const SELLERS = VENDEDORES.filter(v => v.id === "v1" || v.id === "v2" || v.id === "v3");
+  // Gráficos só com Alessandro e Willian (Ale, 07-dez-2026). A meta da empresa continua R$ 300 mil/mês.
+  const SELLERS = VENDEDORES.filter(v => v.id === "v1" || v.id === "v3");
   const META_VEND = 100000; // meta mensal individual por vendedor (a aba Gráficos foi excluída em 18-nov)
-  const cores = ["#F5A623", "#3B82F6", "#10B981"];
-  const porVendedor = SELLERS.map((v, i) => ({
-    nome: v.name, cor: cores[i] || COLORS.orange, meta: META_VEND,
+  const CORES_V = { v1: "#F5A623", v3: "#10B981" }; // a cor acompanha a pessoa, não a posição
+  const porVendedor = SELLERS.map(v => ({
+    nome: v.name, cor: CORES_V[v.id] || COLORS.orange, meta: META_VEND,
     valor: orcs.filter(o => o.vendedorId === v.id && String(o.date || "").slice(0, 7) === mesStr(ano, mes)).reduce((s, o) => s + o.total, 0),
   }));
-  const META_EMPRESA = META_VEND * SELLERS.length; // 3 × R$ 100 mil = R$ 300 mil/mês (meta do Ale)
+  const META_EMPRESA = 300000; // meta do Ale: R$ 300 mil/mês (fixa; não depende de quantos vendedores aparecem no gráfico)
   const pctMeta = cur.fat / META_EMPRESA;
   const falta = Math.max(0, META_EMPRESA - cur.fat);
   const diasRestam = ehMesAtual ? diasNoMes - diaHoje : 0;
@@ -10308,7 +10304,7 @@ function PainelPage({ user, irPara }) {
     const receita = vendas.reduce((s, t) => s + t.total, 0), lucro = vendas.reduce((s, t) => s + t.lucro, 0);
     const ID_DE = { Alessandro: "v1", Adelmo: "v2", Willian: "v3" };
     const nomeC = (l) => String(l.consultor || "").trim() || "Sem consultor";
-    const porV = ["Willian", "Alessandro", "Adelmo"].map(nome => {
+    const porV = ["Willian", "Alessandro"].map(nome => {
       let g = 0, nl = 0;
       linhas.forEach(r => {
         const m = String(r.mes).slice(0, 7);
@@ -10342,23 +10338,25 @@ function PainelPage({ user, irPara }) {
   })();
   const leadsMes = leads.filter(noMes);
   const fTotal = leadsMes.length;
-  const fOrc = leadsMes.filter(l => converteu(l, "orc")).length;
   const fVenda = leadsMes.filter(l => converteu(l, "venda")).length;
-  const conv = fTotal ? fVenda / fTotal : 0;
+  // Leads recebidos para o cartão: mesmos dias do mês anterior quando o mês está aberto (igual aos outros cartões)
+  const leadsDe = (a, m, ateDia) => leads.filter(l => { const d = new Date(l.criado_em); return d.getFullYear() === a && d.getMonth() === m && (!ateDia || d.getDate() <= ateDia); }).length;
+  const leadsCmp = corte ? leadsDe(ano, mes, corte) : fTotal;
+  const leadsAntCmp = leadsDe(prev.a, prev.m, corte);
 
   // Leads por consultor. O consultor é quem recebeu o lead, não quem fez o orçamento.
   // Painel igual para todos (Ale, 18-nov): o vendedor também vê a linha de cada consultor,
   // com os orçamentos de todos vindos de painel_orcamentos_resumo.
   const ehGestao = user?.role === "admin" || user?.role === "gestor" || user?.role === "vendedor";
   const meuConsultor = String(user?.name || "").trim().split(/\s+/)[0] || "";
-  const CONSULTORES = ["Willian", "Alessandro", "Adelmo"];
+  const CONSULTORES = ["Willian", "Alessandro"]; // Adelmo fora dos gráficos (Ale, 07-dez-2026)
   const nomeConsultor = (l) => String(l.consultor || "").trim() || "Sem consultor";
   const SERIES_LEAD = [
     { key: "recebidos", nome: "Recebidos", cor: "#3B82F6" },
     { key: "orcamentos", nome: "Viraram orçamento", cor: "#FBBF24" },
     { key: "vendas", nome: "Viraram venda", cor: "#14B8A6" },
   ];
-  const nomesConsultores = [...CONSULTORES, ...new Set(leadsMes.map(nomeConsultor).filter(n => !CONSULTORES.includes(n)))];
+  const nomesConsultores = [...CONSULTORES, ...new Set(leadsMes.map(nomeConsultor).filter(n => !CONSULTORES.includes(n) && n !== "Adelmo"))];
   const porConsultor = nomesConsultores.filter(n => ehGestao || n === meuConsultor).map(nome => {
     const ls = leadsMes.filter(l => nomeConsultor(l) === nome);
     return { nome, recebidos: ls.length, orcamentos: ls.filter(l => converteu(l, "orc")).length, vendas: ls.filter(l => converteu(l, "venda")).length };
@@ -10378,21 +10376,17 @@ function PainelPage({ user, irPara }) {
     const cor = flat ? COLORS.textMuted : (up ? "#22C55E" : "#F87171");
     return <span style={{ fontSize: 12, fontWeight: 700, color: cor, fontVariantNumeric: "tabular-nums" }}>{flat ? "•" : (up ? "▲" : "▼")} {pctBR(Math.abs(d))} <span style={{ color: COLORS.textDim, fontWeight: 500 }}>{vsTxt}</span></span>;
   };
+  // Ordem pedida pelo Ale (07-dez-2026): Total vendido, Leads recebidos, Orçamentos feitos, Vendas feitas.
   const kpis = [
     { lab: "Total vendido", num: cur.fat, formato: fmtMoney, a: curCmp.fat, b: antCmp.fat, serie: serie.map(s => s.y), cor: "#F5A623", nota: agendadoV > 0.5 ? `inclui ${mil(agendadoV)} já agendado` : "" },
-    { lab: "Nº de pedidos", num: cur.pedidos, a: curCmp.pedidos, b: antCmp.pedidos, serie: serie.map(s => s.pedidos), cor: "#A78BFA", nota: agendado.length ? `inclui ${plural(agendado.length, "agendado", "agendados")}` : "" },
-    { lab: "Ticket médio", num: ticket, formato: fmtMoney, a: ticketCmp, b: ticketAntCmp, serie: serie.map(s => (s.pedidos ? s.y / s.pedidos : 0)), cor: "#14B8A6" },
+    { lab: "Leads recebidos", num: fTotal, a: leadsCmp, b: leadsAntCmp, serie: serie.map(s => s.leads), cor: "#3B82F6", nota: `${fVenda} ${fVenda === 1 ? "virou" : "viraram"} venda até agora` },
     { lab: "Orçamentos feitos", num: orcDoMes.length, a: orcCmp, b: orcAntCmp, serie: serie.map(s => s.orcs), cor: "#60A5FA", nota: `${orcDoMesVenda} ${orcDoMesVenda === 1 ? "virou" : "viraram"} venda` },
+    { lab: "Vendas feitas", num: cur.pedidos, a: curCmp.pedidos, b: antCmp.pedidos, serie: serie.map(s => s.pedidos), cor: "#A78BFA", nota: `entregues no mês${agendado.length ? ` · inclui ${plural(agendado.length, "agendada", "agendadas")}` : ""}` },
   ];
   // Duelo do mês: Gôndolas × Mini Porta Palete (só R$ vendido; o Painel não mostra lucro nem margem).
   const duelo = cur.gondola + cur.mpp;
   const pG = duelo ? cur.gondola / duelo : 0.5;
   const lider = !duelo ? null : (cur.gondola >= cur.mpp ? "Gôndolas" : "Mini Porta Palete");
-  const funil = [
-    { nm: "Leads recebidos", v: fTotal, c: "#3B82F6" },
-    { nm: "Viraram orçamento", v: fOrc, c: "#FBBF24" },
-    { nm: "Viraram venda", v: fVenda, c: "#14B8A6" },
-  ];
   const anos = (() => { const y = _hoje.getFullYear(); return [y - 2, y - 1, y, y + 1]; })();
 
   const LINHAS_PROD = [
@@ -10405,14 +10399,12 @@ function PainelPage({ user, irPara }) {
     consultores: porConsultor,
     series: SERIES_LEAD,
     meses: serie,
-    funil,
     vendedores: porVendedor.map(v => ({ nome: v.nome, cor: v.cor, meta: v.meta, valor: v.valor })),
   };
   const aria3D = "Gráfico 3D interativo. " + ({
     produtos: "Gôndolas e Mini Porta Palete por mês: " + serie.map(s => `${s.lab} gôndolas ${fmtMoney(s.gondola)}, MPP ${fmtMoney(s.mpp)}`).join("; "),
     consultores: `Leads por consultor em ${MES_NOMES[mes]} de ${ano}: ` + porConsultor.map(c => `${c.nome}, ${c.recebidos} recebidos, ${c.orcamentos} viraram orçamento, ${c.vendas} viraram venda`).join("; "),
     meses: "Faturamento mês a mês: " + serie.map(s => `${s.lab} ${fmtMoney(s.y)}`).join(", "),
-    funil: "Funil de leads: " + funil.map(f => `${f.nm} ${f.v}`).join(", "),
     vendedores: "Faturamento por vendedor: " + porVendedor.map(v => `${v.nome} ${fmtMoney(v.valor)} de ${fmtMoney(v.meta)} de meta`).join("; "),
   })[vista3D];
   const milhar = (v) => v >= 999500 ? decimal(v / 1e6) + " mi" : v >= 9950 ? Math.round(v / 1000) + "k" : v >= 1000 ? decimal(v / 1000) + "k" : String(Math.round(v));
@@ -10666,7 +10658,7 @@ function PainelPage({ user, irPara }) {
                       </CartaoTilt>
                     ))}
                   </div>
-                  <p style={{ ...capS, margin: "12px 0 0" }}>Orçamento ou venda contam quando o telefone do orçamento é o mesmo do lead. Venda = orçamento "Concluído" ou "Fazer Pedido".</p>
+                  <p style={{ ...capS, margin: "12px 0 0" }}>Conta os leads que CHEGARAM neste mês e no que eles viraram, mesmo que a venda tenha fechado depois. Venda fechada agora de um lead antigo aparece no mês em que o lead chegou. Liga pelo telefone ou pelo botão Vincular da aba Leads. Venda = orçamento "Concluído" ou "Fazer Pedido".</p>
                 </>
               )}
               {vista3D === "meses" && (
@@ -10681,21 +10673,6 @@ function PainelPage({ user, irPara }) {
                     );
                   })}
                 </div>
-              )}
-              {vista3D === "funil" && (
-                <>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "6px 22px" }}>
-                    {funil.map((f, i) => (
-                      <div key={f.nm} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: COLORS.textMuted, fontFamily: "'DM Sans', sans-serif" }}>
-                        <span style={{ width: 9, height: 9, borderRadius: 2, background: f.c, flexShrink: 0 }} />
-                        <span style={{ flex: 1 }}>{f.nm}</span>
-                        {i > 0 && <span style={{ color: COLORS.textDim, fontSize: 11.5, fontVariantNumeric: "tabular-nums" }}>{pctBR(fTotal ? f.v / fTotal : 0)}</span>}
-                        <b style={{ color: COLORS.white, minWidth: 26, textAlign: "right", fontVariantNumeric: "tabular-nums" }}><Contador valor={f.v} /></b>
-                      </div>
-                    ))}
-                  </div>
-                  <p style={{ ...capS, margin: "10px 0 0" }}>Conversão: <b style={{ color: "#22C55E" }}>{pctBR(conv)}</b> dos leads viraram venda · dos que viraram orçamento, <b style={{ color: "#22C55E" }}>{pctBR(fOrc ? fVenda / fOrc : 0)}</b> fecharam</p>
-                </>
               )}
               {vista3D === "vendedores" && (
                 <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(${isMobile ? 240 : 220}px, 1fr))`, gap: 12 }}>

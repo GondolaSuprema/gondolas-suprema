@@ -1,5 +1,5 @@
 // ─── Arena 3D do Painel (WebGL com Three.js) ─────────────────────────────────
-// Cena única com 5 vistas (Gôndolas × MPP, consultores, 12 meses, funil e vendedores). O usuário gira
+// Cena única com 4 vistas (Gôndolas × MPP, consultores, 12 meses e vendedores). O usuário gira
 // para qualquer lado, aproxima e toca num bloco para focar nele. Este arquivo só é
 // carregado quando o Painel abre (import dinâmico), então não pesa nas outras abas.
 // Só desenha: os números chegam prontos do PainelPage e todos os blocos de uma vista
@@ -66,22 +66,6 @@ function vistaMeses({ meses }, compacto) {
   return { itens, rotulos, raioX: Math.sin(passo * 5.5) * R + (compacto ? 0.35 : 0.8), raioY: ALT_MAX / 2 + 0.9, alvoY: 1.9, az: compacto ? -0.1 : -0.22, pol: 1.3 };
 }
 
-function vistaFunil({ funil }) {
-  const max = Math.max(1, funil[0]?.v || 0, ...funil.map(f => f.v));
-  const h = 0.62, vao = 0.5, DIAM = 6.4;
-  const base = funil[0]?.v || 0;
-  const itens = [], rotulos = [];
-  funil.forEach((f, i) => {
-    const y = (funil.length - 1 - i) * (h + vao) + 0.15;
-    const pctTxt = i > 0 && base ? ` (${pct(f.v / base)} dos recebidos)` : "";
-    const diam = Math.max(0.55, (f.v / max) * DIAM);
-    itens.push({ id: `f:${f.nm}`, tipo: "disco", x: 0, y, z: 0, w: diam, d: diam, h, cor: f.c, cresce: "xz", detalhe: `${f.nm}: ${inteiro(f.v)}${pctTxt}`, atraso: i * 150 });
-    rotulos.push({ id: `f:${f.nm}:n`, x: 0, y: y + h + 0.03, z: 0, valorTexto: f.v, prefixo: `${f.nm} · `, forte: true, sempreVisivel: true, pilula: true });
-  });
-  // Câmera baixa: vista de cima, o disco largo esconderia os menores que ficam embaixo dele.
-  return { itens, rotulos, raioX: DIAM / 2 + 0.5, raioY: 2.6, alvoY: 2.05, az: -0.5, pol: 1.42 };
-}
-
 function vistaVendedores({ vendedores }, compacto) {
   const max = Math.max(1, ...vendedores.map(v => Math.max(v.valor, v.meta))) * 1.05;
   const w = compacto ? 1.2 : 1.5, sep = compacto ? 2.4 : 3.6;
@@ -129,7 +113,7 @@ function vistaProdutos({ produtos, linhas }, compacto) {
   return { itens, rotulos, raioX: Math.sin(meio) * R + (compacto ? 0.6 : 1), raioY: ALT_MAX / 2 + 0.9, alvoY: 1.9, az: compacto ? -0.12 : -0.24, pol: 1.28 };
 }
 
-const VISTAS = { produtos: vistaProdutos, consultores: vistaConsultores, meses: vistaMeses, funil: vistaFunil, vendedores: vistaVendedores };
+const VISTAS = { produtos: vistaProdutos, consultores: vistaConsultores, meses: vistaMeses, vendedores: vistaVendedores };
 
 const suaveVolta = (t) => { const c = 1.15; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 const suave = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
