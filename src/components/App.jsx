@@ -9954,8 +9954,10 @@ function MdMini({ valores, cor, aceso, alto = 40 }) {
 function MetaDashboard({ d, per, isMobile, aoEscolher, mesAberto }) {
   const tile = { background: "linear-gradient(180deg, #1C1C22, #131317)", border: "1px solid #2A2A31", borderRadius: 14, boxShadow: "0 0 0 1px rgba(245,166,35,.10), 0 10px 30px rgba(0,0,0,.35)", padding: isMobile ? "14px 14px" : "16px 18px", fontFamily: "'DM Sans', sans-serif", minWidth: 0 };
   const titulo = (forte, fraco) => <div style={{ fontSize: 15, color: COLORS.text, marginBottom: 10 }}><b>{forte}</b>{fraco ? <span style={{ color: COLORS.textMuted, fontWeight: 400 }}> {fraco}</span> : null}</div>;
-  const iSel = d.mSel ? d.serie.findIndex(x => x.mes === d.mSel) : null;
-  const sobra = d.lucro > 0 ? Math.max(0, Math.min(1, (d.lucro - d.gasto) / d.lucro)) : 0;
+  const iAchado = d.mSel ? d.serie.findIndex(x => x.mes === d.mSel) : -1;
+  const iSel = iAchado >= 0 ? iAchado : null;
+  const semGastoMeta = d.semGasto || !(d.gasto > 0); // sem gasto gravado: o medidor não pode dizer "100% sobrou"
+  const sobra = semGastoMeta ? 0 : d.lucro > 0 ? Math.max(0, Math.min(1, (d.lucro - d.gasto) / d.lucro)) : 0;
   const porReal = d.gasto ? d.lucro / d.gasto : null;
   const varia = (k) => {
     if (!d.ant || !d.ant[k]) return null;
@@ -9969,7 +9971,7 @@ function MetaDashboard({ d, per, isMobile, aoEscolher, mesAberto }) {
       <defs><linearGradient id="mdOuro" x1="0" x2="1"><stop offset="0" stopColor={MD.bronze} /><stop offset="1" stopColor={MD.ouroClaro} /></linearGradient></defs>
       <path d="M16 92 A74 74 0 0 1 164 92" fill="none" stroke="#2A2A31" strokeWidth="18" strokeLinecap="round" />
       <path d="M16 92 A74 74 0 0 1 164 92" fill="none" stroke="url(#mdOuro)" strokeWidth="18" strokeLinecap="round" strokeDasharray={`${(sobra * C).toFixed(1)} ${C.toFixed(1)}`} style={{ transition: "stroke-dasharray 1.2s cubic-bezier(.2,.8,.25,1)", filter: "drop-shadow(0 0 6px rgba(245,166,35,.45))" }} />
-      <text x="90" y="80" textAnchor="middle" fill="#FFFFFF" style={{ font: "800 30px 'DM Sans', sans-serif" }}>{Math.round(sobra * 100)}%</text>
+      <text x="90" y="80" textAnchor="middle" fill="#FFFFFF" style={{ font: "800 30px 'DM Sans', sans-serif" }}>{semGastoMeta ? "—" : `${Math.round(sobra * 100)}%`}</text>
       <text x="16" y="112" textAnchor="middle" fill={COLORS.textDim} style={{ font: "500 9px 'DM Sans', sans-serif" }}>0%</text>
       <text x="164" y="112" textAnchor="middle" fill={COLORS.textDim} style={{ font: "500 9px 'DM Sans', sans-serif" }}>100%</text>
     </svg>
@@ -9979,7 +9981,7 @@ function MetaDashboard({ d, per, isMobile, aoEscolher, mesAberto }) {
   const maxT = Math.max(1, ...ser.flatMap(m => [m.gasto, m.receita, Math.max(0, m.lucro)]));
   const W = 100 * ser.length, H = 170, base = 140, alt = 112, bw = 18, gap = 5;
   const tempo = (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: isMobile ? 190 : 230, display: "block" }} role="img" aria-label={"Meta, receita e lucro por mês: " + ser.map(m => `${m.lab} Meta ${mdReais(m.gasto)}, receita ${mdReais(m.receita)}, lucro ${mdReais(m.lucro)}`).join("; ")}>
+    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: isMobile ? ser.length * 78 : 0, height: isMobile ? 190 : 230, display: "block" }} role="img" aria-label={"Meta, receita e lucro por mês: " + ser.map(m => `${m.lab} Meta ${mdReais(m.gasto)}, receita ${mdReais(m.receita)}, lucro ${mdReais(m.lucro)}`).join("; ")}>
       <line x1="0" x2={W} y1={base} y2={base} stroke="#2A2A31" />
       {ser.map((m, i) => {
         const cx = i * 100 + 50, sel = iSel === i;
@@ -10024,7 +10026,7 @@ function MetaDashboard({ d, per, isMobile, aoEscolher, mesAberto }) {
           <div style={{ fontSize: 18, fontWeight: 800, color: COLORS.white, letterSpacing: ".02em" }}>RETORNO</div>
           <div style={{ fontSize: 13.5, color: COLORS.textMuted, marginTop: -4 }}>do anúncio no Meta · {per}</div>
           <div style={{ marginTop: 6 }}>{gauge}</div>
-          <div style={{ textAlign: "center", fontSize: 12.5, color: d.gasto > 0 && d.lucro < d.gasto ? MD.vermelho : COLORS.textMuted, marginTop: -2 }}>{d.gasto > 0 && d.lucro < d.gasto ? `o lucro não cobriu o Meta: faltaram ${fmtMoney(d.gasto - d.lucro)}` : "do lucro sobrou depois de pagar o Meta"}</div>
+          <div style={{ textAlign: "center", fontSize: 12.5, color: d.gasto > 0 && d.lucro < d.gasto ? MD.vermelho : COLORS.textMuted, marginTop: -2 }}>{semGastoMeta ? "sem gasto do Meta gravado neste período (atualiza toda sexta)" : d.lucro < d.gasto ? `o lucro não cobriu o Meta: faltaram ${fmtMoney(d.gasto - d.lucro)}` : "do lucro sobrou depois de pagar o Meta"}</div>
           <div style={{ textAlign: "center", marginTop: 6 }}>
             <span style={{ fontSize: 26, fontWeight: 800, color: MD.ouro, fontVariantNumeric: "tabular-nums" }}>{porReal == null ? "—" : `R$ ${mdDec(porReal)}`}</span>
             <div style={{ fontSize: 12.5, color: COLORS.textMuted }}>de lucro para cada R$ 1 no Meta{d.gasto ? ` · R$ ${mdDec(d.receita / d.gasto)} de receita` : ""}</div>
@@ -10746,7 +10748,6 @@ function PainelPage({ user, irPara }) {
 
           {/* 📣 Meta Ads (só admin): dois gráficos próprios, fora da cena principal */}
           {metaCalc && (() => {
-            const r = (v) => metaCalc.gasto ? `R$ ${decimal(v / metaCalc.gasto)}` : "—";
             const per = metaPer === "mes" ? `${MES_NOMES[metaMes.m]} de ${metaMes.a}` : `desde ${MES_CURTO[Number(metaCalc.desde.slice(5, 7)) - 1]}/${metaCalc.desde.slice(2, 4)}`;
             const chaveMes = (o) => o.a * 12 + o.m;
             const hojeK = _hoje.getFullYear() * 12 + _hoje.getMonth();
