@@ -6968,6 +6968,15 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
   const [agendaData, setAgendaData] = useState(agendaHojeStr());
   const [agendaSalv, setAgendaSalv] = useState(false);
   const [periodoDes, setPeriodoDes] = useState("mes"); // período do painel de desempenho: "mes" | "tudo"
+  // Investido no Meta por mês (tabela meta_investimento_mensal; a regra do banco só deixa o admin ler).
+  const [metaInv, setMetaInv] = useState(null);
+  useEffect(() => {
+    if (user?.role !== "admin") return;
+    let vivo = true;
+    supabase.from("meta_investimento_mensal").select("mes, valor, ate").order("mes")
+      .then(({ data, error }) => { if (vivo) setMetaInv(error ? { erro: error.message } : (data || [])); });
+    return () => { vivo = false; };
+  }, [user?.role]);
   const [convAberta, setConvAberta] = useState(null); // lead.id com a conversa completa expandida
   const [convMsgs, setConvMsgs] = useState({}); // cache { [leadId]: [{autor,texto}] }
   const [convLoading, setConvLoading] = useState(null); // leadId carregando a conversa
@@ -7045,7 +7054,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
         // RS do Ale é particular: casa com o lead, mas sem mostrar valor/cliente p/ os outros
         const oculto = isOrcamentoRsOculto(r) && !verRs;
         const cliente = oculto ? "" : String(r.cliente_empresa || r.cliente_responsavel || "").trim();
-        if (!oculto) lista0.push({ id: r.id, ts, status: String(r.status || ""), total: Number(r.total) || 0, cliente, responsavel: String(r.cliente_responsavel || "").trim(), telefone: r.cliente_telefone || "", leadId });
+        if (!oculto) lista0.push({ id: r.id, ts, status: String(r.status || ""), total: Number(r.total) || 0, cliente, responsavel: String(r.cliente_responsavel || "").trim(), telefone: r.cliente_telefone || "", leadId, entrega: r.data_entrega || "", fechadoEm: r.fechado_em || "" });
         // entrega/fechadoEm: só p/ saber em que MÊS a venda caiu (aba Vendas)
         const datas = { entrega: r.data_entrega || "", fechadoEm: r.fechado_em || "" };
         const item = oculto
@@ -7481,6 +7490,37 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
     const topMotivo = Object.entries(motivos).sort((a, b) => b[1] - a[1])[0] || null;
     return { total, naoAtend, semOrc, orc, venda, respMed, respN: resp.length, topMotivo };
   })();
+  // 💸 Meta × leads × vendido (Ale, 07-dez-2026). O gasto é da conta inteira, então conta TODOS os leads e
+  // vendas, seja qual for o consultor escolhido no filtro.
+  // Vendido dos leads = vendas ligadas a um lead, pelo mês em que fecharam (mesma regra da etapa Vendas).
+  // Total vendido = todas as vendas do período, de qualquer canal (mostra quanto o lead ainda não explica).
+  const metaBloco = (() => {
+    if (!metaInv) return null;
+    if (metaInv.erro) return { semDado: true, msg: "Não consegui ler o gasto do Meta agora. Clique em Atualizar." };
+    const linhas = periodoDes === "mes" ? metaInv.filter(r => String(r.mes).slice(0, 7) === mesAtual) : metaInv;
+    if (!linhas.length) return { semDado: true };
+    // Em "Tudo", leads e vendas contam a partir do 1º mês com gasto gravado (senão divide o histórico todo por poucos meses de gasto).
+    const ini = periodoDes === "mes" ? mesAtual : String(linhas[0].mes).slice(0, 7);
+    const desde = (m) => !!m && m >= ini;
+    const investido = linhas.reduce((s, r) => s + (Number(r.valor) || 0), 0);
+    const ate = linhas.map(r => String(r.ate || "")).sort().slice(-1)[0];
+    const noMesSel = (o) => periodoDes === "mes" ? mesVenda(o) === mesAtual : desde(mesVenda(o));
+    // Mesma regra de vendasTodas (um orçamento conta uma vez), mas sobre todos os leads.
+    const porOrc = new Map();
+    mariana.filter(l => converteu(l, "venda")).forEach(l => {
+      const v = vendaDoLead(l);
+      const k = v?.id || `oculto|${fone8(l.telefone)}|${v?.ts}`;
+      const atual = porOrc.get(k);
+      if (!atual || Date.parse(l.criado_em) > Date.parse(atual.criado_em)) porOrc.set(k, l);
+    });
+    const vendasLead = [...porOrc.values()].filter(l => noMesSel(vendaDoLead(l)));
+    const valorLeads = vendasLead.reduce((s, l) => { const v = vendaDoLead(l); return s + (v && !v.oculto ? v.total : 0); }, 0);
+    const vendasGeral = orcLista.filter(o => ehVenda(o.status) && noMesSel(o));
+    const valorGeral = vendasGeral.reduce((s, o) => s + o.total, 0);
+    const leadsN = mariana.filter(l => periodoDes === "mes" ? noPeriodo(l) : desde(mesBRT(l.criado_em))).length;
+    return { investido, ate, ini, leadsN, cpl: leadsN ? investido / leadsN : null, nVendasLead: vendasLead.length, valorLeads,
+      retorno: investido ? valorLeads / investido : null, nVendasGeral: vendasGeral.length, valorGeral };
+  })();
   // Ordem das 4 etapas (pedido do Ale, 03-nov-2026): do MAIS ANTIGO para o mais novo, pela data que o
   // card mostra — chegada do lead (Pendente/Sem orçamento), data do orçamento (Esperando retorno) e data
   // em que fechou (Vendas). Só o fixado 📌 fura a fila e fica no topo.
@@ -7671,6 +7711,37 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
                 {desempenho.topMotivo && <span>💬 Maior motivo de desistência: <b style={{ color: COLORS.text }}>{desempenho.topMotivo[0]}</b> ({desempenho.topMotivo[1]})</span>}
               </div>
             </>
+          )}
+          {metaBloco && (
+            <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${COLORS.border}` }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.text }}>Meta × leads × vendido{consultorSel !== "todos" ? <span style={{ fontWeight: 500, color: COLORS.textDim }}> · todos os consultores</span> : null}</div>
+                {!metaBloco.semDado && <div style={{ fontSize: 11.5, color: COLORS.textDim }}>{periodoDes === "mes" ? "" : `desde ${metaBloco.ini.slice(5, 7)}/${metaBloco.ini.slice(0, 4)} · `}gasto no Meta até {metaBloco.ate.slice(8, 10)}/{metaBloco.ate.slice(5, 7)}</div>}
+              </div>
+              {metaBloco.semDado ? (
+                <div style={{ fontSize: 13, color: COLORS.textDim }}>{metaBloco.msg || "Ainda sem o gasto do Meta deste mês."}</div>
+              ) : (
+                <>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+                    {[
+                      { label: "Investido no Meta", v: fmtMoney(metaBloco.investido), sub: null, cor: "#60A5FA" },
+                      { label: "Leads", v: String(metaBloco.leadsN), sub: metaBloco.cpl != null ? `${fmtMoney(metaBloco.cpl)} por lead` : null, cor: COLORS.text },
+                      { label: "Vendido dos leads", v: fmtMoney(metaBloco.valorLeads), sub: `${metaBloco.nVendasLead} venda${metaBloco.nVendasLead === 1 ? "" : "s"}${metaBloco.retorno != null ? ` · R$ ${metaBloco.retorno.toFixed(1).replace(".", ",")} por R$ 1 investido` : ""}`, cor: "#22C55E" },
+                      { label: "Total vendido (todos os canais)", v: fmtMoney(metaBloco.valorGeral), sub: `${metaBloco.nVendasGeral} venda${metaBloco.nVendasGeral === 1 ? "" : "s"}`, cor: COLORS.textMuted },
+                    ].map(c => (
+                      <div key={c.label} style={{ flex: "1 1 150px", minWidth: 150, background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: "10px 12px" }}>
+                        <div style={{ fontSize: 19, fontWeight: 800, color: c.cor, fontVariantNumeric: "tabular-nums" }}>{c.v}</div>
+                        <div style={{ fontSize: 12, color: COLORS.textMuted, marginTop: 2 }}>{c.label}</div>
+                        {c.sub && <div style={{ fontSize: 11.5, color: COLORS.textDim, marginTop: 2 }}>{c.sub}</div>}
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: COLORS.textDim, marginTop: 8, lineHeight: 1.5 }}>
+                    "Vendido dos leads" conta só a venda ligada a um lead (mesmo telefone ou botão Vincular), pelo mês em que fechou. Venda de cliente que chegou pelo anúncio mas não ficou ligada ao lead aparece só no total.
+                  </div>
+                </>
+              )}
+            </div>
           )}
         </div>
       )}
