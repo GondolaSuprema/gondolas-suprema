@@ -9753,7 +9753,7 @@ const ARENA_VISTAS = [
   { key: "vendedores", nome: "Vendedores" },
 ];
 
-function Arena3D({ vista, aoTrocarVista, dados, aria, isMobile, cabecalho, legendaCheia, vistas = ARENA_VISTAS }) {
+function Arena3D({ vista, aoTrocarVista, dados, aria, isMobile, cabecalho, legendaCheia, vistas = ARENA_VISTAS, semGiro = false }) {
   const canvasRef = useRef(null);
   const rotulosRef = useRef(null);
   const arena = useRef(null);
@@ -9761,7 +9761,7 @@ function Arena3D({ vista, aoTrocarVista, dados, aria, isMobile, cabecalho, legen
   const [dica, setDica] = useState(null);
   const [escolha, setEscolha] = useState(null);
   const [mexeu, setMexeu] = useState(false);
-  const [giro, setGiro] = useState(!p3dSemMovimento());
+  const [giro, setGiro] = useState(!semGiro && !p3dSemMovimento()); // semGiro: começa parado (gráfico do Meta)
   const [cheia, setCheia] = useState(false);
   const chave = JSON.stringify(dados);
   // O motor carrega depois: ao abrir, usa o que estiver na tela naquele momento, não o do início do carregamento.
@@ -9946,7 +9946,9 @@ function PainelPage({ user, irPara }) {
   const ehAdmin = user?.role === "admin";
   // Gasto do Meta por mês (tabela meta_investimento_mensal: a regra do banco só deixa o admin ler).
   const [metaInv, setMetaInv] = useState(null);
-  const [metaPer, setMetaPer] = useState("tudo"); // gráficos do Meta: "tudo" (desde o 1º mês com gasto) | "mes" (mês escolhido)
+  // Gráficos do Meta: abrem no MÊS ATUAL, com setas para trocar o mês; "tudo" = desde o 1º mês com gasto gravado.
+  const [metaPer, setMetaPer] = useState("mes");
+  const [metaMes, setMetaMes] = useState(() => { const d = new Date(); return { a: d.getFullYear(), m: d.getMonth() }; });
   useEffect(() => {
     if (!ehAdmin) return;
     let vivo = true;
@@ -10140,7 +10142,7 @@ function PainelPage({ user, irPara }) {
   // é estimado: o gasto de cada mês dividido pela parte dos leads que cada um recebeu da Mariana.
   const temMeta = ehAdmin && Array.isArray(metaInv) && metaInv.length > 0;
   const metaCalc = !temMeta ? null : (() => {
-    const meses = metaPer === "mes" ? [mesStr(ano, mes)] : metaInv.map(r => String(r.mes).slice(0, 7));
+    const meses = metaPer === "mes" ? [mesStr(metaMes.a, metaMes.m)] : metaInv.map(r => String(r.mes).slice(0, 7));
     const setM = new Set(meses);
     const linhas = metaInv.filter(r => setM.has(String(r.mes).slice(0, 7)));
     const gasto = linhas.reduce((s, r) => s + (Number(r.valor) || 0), 0);
@@ -10162,7 +10164,12 @@ function PainelPage({ user, irPara }) {
     });
     const semV = gasto - porV.reduce((s, v) => s + v.gasto, 0);
     const ate = linhas.map(r => String(r.ate || "")).sort().slice(-1)[0] || "";
-    return { gasto, receita, lucro, nVendas: vendas.length, porV, semV: semV > 0.5 ? semV : 0, ate, desde: meses[0], semGasto: !linhas.length };
+    // Valor de cada moeda: redondo (1-2-2,5-5 × 10^n), para a maior pilha ter ~16 moedas.
+    const unidade = (max) => { if (!(max > 0)) return 1000; const bruto = max / 16, p = Math.pow(10, Math.floor(Math.log10(bruto))); return [1, 2, 2.5, 5, 10].map(f => f * p).find(u => u >= bruto) || 10 * p; };
+    const unTotal = unidade(Math.max(gasto, receita, lucro));
+    const unVend = unidade(Math.max(...porV.flatMap(v => [v.gasto, v.receita, v.lucro])));
+    const primeiro = String(metaInv[0].mes).slice(0, 7);
+    return { gasto, receita, lucro, nVendas: vendas.length, porV, semV: semV > 0.5 ? semV : 0, ate, desde: primeiro, semGasto: !linhas.length, unTotal, unVend };
   })();
   const leadsMes = leads.filter(noMes);
   const fTotal = leadsMes.length;
@@ -10538,7 +10545,13 @@ function PainelPage({ user, irPara }) {
           {/* 📣 Meta Ads (só admin): dois gráficos próprios, fora da cena principal */}
           {metaCalc && (() => {
             const r = (v) => metaCalc.gasto ? `R$ ${decimal(v / metaCalc.gasto)}` : "—";
-            const per = metaPer === "mes" ? `${MES_NOMES[mes]}/${ano}` : `desde ${MES_CURTO[Number(metaCalc.desde.slice(5, 7)) - 1]}/${metaCalc.desde.slice(2, 4)}`;
+            const per = metaPer === "mes" ? `${MES_NOMES[metaMes.m]} de ${metaMes.a}` : `desde ${MES_CURTO[Number(metaCalc.desde.slice(5, 7)) - 1]}/${metaCalc.desde.slice(2, 4)}`;
+            const chaveMes = (o) => o.a * 12 + o.m;
+            const hojeK = _hoje.getFullYear() * 12 + _hoje.getMonth();
+            const iniK = Number(metaCalc.desde.slice(0, 4)) * 12 + Number(metaCalc.desde.slice(5, 7)) - 1;
+            const mover = (dlt) => { const k = Math.min(hojeK, Math.max(iniK, chaveMes(metaMes) + dlt)); setMetaMes({ a: Math.floor(k / 12), m: k % 12 }); setMetaPer("mes"); };
+            const moedaTxt = (u) => `cada moeda = ${u >= 1000 ? "R$ " + decimal(u / 1000).replace(/,0$/, "") + " mil" : "R$ " + Math.round(u)}`;
+            const setaSt = (on) => ({ width: 34, height: 34, borderRadius: 9, border: `1px solid ${COLORS.border}`, background: COLORS.surface, color: COLORS.text, fontSize: 18, fontWeight: 800, cursor: on ? "pointer" : "default", opacity: on ? 1 : 0.35 });
             const leg = (
               <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px", marginBottom: 2 }}>
                 {[["Gasto no Meta", "#60A5FA"], ["Receita", "#F5A623"], ["Lucro", "#22C55E"]].map(([nm, c]) => (
@@ -10560,17 +10573,18 @@ function PainelPage({ user, irPara }) {
                     <h2 style={{ ...h2, fontSize: 16 }}>Meta Ads</h2>
                     <p style={{ ...capS, margin: 0 }}>Só você vê · {per}{metaCalc.ate ? ` · gasto até ${metaCalc.ate.slice(8, 10)}/${metaCalc.ate.slice(5, 7)}` : ""}</p>
                   </div>
-                  <div style={{ display: "flex", gap: 6 }}>
-                    {[["mes", `${MES_NOMES[mes]}`], ["tudo", "Desde o início"]].map(([v, lab]) => (
-                      <button key={v} onClick={() => setMetaPer(v)} style={{ padding: "6px 12px", borderRadius: 999, fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "'DM Sans', sans-serif", background: metaPer === v ? COLORS.orange : COLORS.surface, color: metaPer === v ? "#000" : COLORS.textMuted, border: `1px solid ${metaPer === v ? COLORS.orange : COLORS.border}` }}>{lab}</button>
-                    ))}
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontFamily: "'DM Sans', sans-serif" }}>
+                    <button aria-label="Mês anterior" onClick={() => mover(-1)} disabled={metaPer === "mes" && chaveMes(metaMes) <= iniK} style={setaSt(!(metaPer === "mes" && chaveMes(metaMes) <= iniK))}>‹</button>
+                    <button onClick={() => setMetaPer("mes")} style={{ minWidth: 150, height: 34, padding: "0 12px", borderRadius: 9, fontSize: 14, fontWeight: 800, cursor: "pointer", background: metaPer === "mes" ? COLORS.orange : COLORS.surface, color: metaPer === "mes" ? "#000" : COLORS.text, border: `1px solid ${metaPer === "mes" ? COLORS.orange : COLORS.border}` }}>{MES_NOMES[metaMes.m]} de {metaMes.a}</button>
+                    <button aria-label="Próximo mês" onClick={() => mover(1)} disabled={metaPer === "mes" && chaveMes(metaMes) >= hojeK} style={setaSt(!(metaPer === "mes" && chaveMes(metaMes) >= hojeK))}>›</button>
+                    <button onClick={() => setMetaPer(metaPer === "tudo" ? "mes" : "tudo")} style={{ height: 34, padding: "0 12px", borderRadius: 999, fontSize: 12, fontWeight: 700, cursor: "pointer", background: metaPer === "tudo" ? COLORS.orange : "transparent", color: metaPer === "tudo" ? "#000" : COLORS.textMuted, border: `1px solid ${metaPer === "tudo" ? COLORS.orange : COLORS.border}` }}>Desde o início</button>
                   </div>
                 </div>
 
                 <div className="p3d-entrar" style={{ ...cardPalco }}>
-                  <Arena3D vista="metaTotal" aoTrocarVista={() => {}} vistas={[]} dados={{ metaTotal: { gasto: metaCalc.gasto, receita: metaCalc.receita, lucro: metaCalc.lucro } }} isMobile={isMobile}
+                  <Arena3D vista="metaTotal" aoTrocarVista={() => {}} vistas={[]} semGiro dados={{ metaTotal: { gasto: metaCalc.gasto, receita: metaCalc.receita, lucro: metaCalc.lucro, unidade: metaCalc.unTotal } }} isMobile={isMobile}
                     aria={`Meta × receita × lucro, ${per}: gasto ${fmtMoney(metaCalc.gasto)}, receita ${fmtMoney(metaCalc.receita)}, lucro ${fmtMoney(metaCalc.lucro)}`}
-                    cabecalho={cab("Meta × receita × lucro", `Tudo o que foi gasto no Meta perto do que entrou de receita e de lucro · ${per}`)} legendaCheia={<div style={{ margin: "2px 0 8px" }}>{leg}</div>} />
+                    cabecalho={cab("Meta × receita × lucro", `Quanto foi gasto no Meta perto do que entrou de receita e de lucro · ${per} · ${moedaTxt(metaCalc.unTotal)}`)} legendaCheia={<div style={{ margin: "2px 0 8px" }}>{leg}</div>} />
                   {metaCalc.semGasto && <p style={{ ...capS, margin: "12px 0 0", color: COLORS.textMuted }}>Ainda sem o gasto do Meta gravado para este mês (ele é atualizado toda sexta).</p>}
                   {(
                     <div style={{ display: "grid", gridTemplateColumns: `repeat(${isMobile ? 1 : 3}, minmax(0, 1fr))`, gap: 10, marginTop: 14 }}>
@@ -10587,13 +10601,13 @@ function PainelPage({ user, irPara }) {
                       ))}
                     </div>
                   )}
-                  <p style={{ ...capS, margin: "10px 0 0" }}>Receita e lucro de todas as vendas entregues no período (o mesmo "Total vendido" do Painel), de qualquer canal: nem toda venda veio do Meta. Lucro = coluna Lucro da aba ADM.{metaPer === "mes" && mesStr(ano, mes) === mesStr(_hoje.getFullYear(), _hoje.getMonth()) ? " Mês em andamento: o gasto vai só até a última atualização." : ""}</p>
+                  <p style={{ ...capS, margin: "10px 0 0" }}>Receita e lucro de todas as vendas entregues no período (o mesmo "Total vendido" do Painel), de qualquer canal: nem toda venda veio do Meta. Lucro = coluna Lucro da aba ADM.{metaPer === "mes" && mesStr(metaMes.a, metaMes.m) === mesStr(_hoje.getFullYear(), _hoje.getMonth()) ? " Mês em andamento: o gasto vai só até a última atualização." : ""}</p>
                 </div>
 
                 <div className="p3d-entrar" style={{ ...cardPalco }}>
-                  <Arena3D vista="metaVendTotal" aoTrocarVista={() => {}} vistas={[]} dados={{ metaVendTotal: metaCalc.porV }} isMobile={isMobile}
+                  <Arena3D vista="metaVendTotal" aoTrocarVista={() => {}} vistas={[]} semGiro dados={{ metaVendTotal: metaCalc.porV, unidade: metaCalc.unVend }} isMobile={isMobile}
                     aria={`Por vendedor, ${per}: ` + metaCalc.porV.map(v => `${v.nome} Meta ${fmtMoney(v.gasto)}, receita ${fmtMoney(v.receita)}, lucro ${fmtMoney(v.lucro)}`).join("; ")}
-                    cabecalho={cab("Por vendedor: Meta × receita × lucro", `Gasto do Meta estimado pelos leads que cada um recebeu · receita e lucro das vendas dele · ${per}`)} legendaCheia={<div style={{ margin: "2px 0 8px" }}>{leg}</div>} />
+                    cabecalho={cab("Por vendedor: Meta × receita × lucro", `Gasto do Meta estimado pelos leads que cada um recebeu · receita e lucro das vendas dele · ${per} · ${moedaTxt(metaCalc.unVend)}`)} legendaCheia={<div style={{ margin: "2px 0 8px" }}>{leg}</div>} />
                   <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(${isMobile ? 240 : 220}px, 1fr))`, gap: 12, marginTop: 14 }}>
                     {metaCalc.porV.map((v, i) => (
                       <CartaoTilt key={v.nome} atraso={i * 90} estilo={{ background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: "12px 14px", fontFamily: "'DM Sans', sans-serif", fontVariantNumeric: "tabular-nums" }}>
