@@ -11794,8 +11794,8 @@ function DrePage() {
   // Pedido LUIZ (Ale, 7-dez): a nota sai pela Suprema, mas não é venda nossa → fora da receita,
   // do "A Receber" e da contagem de vendas do DRE. Só o RBT12 (base do Simples) continua com
   // elas, porque a nota foi emitida pelo CNPJ e o imposto é calculado sobre ela.
+  // Mês COM extrato fica como está: o dinheiro do Luiz entra (receita) e sai (repasse, no CMV) — Ale, 7-dez.
   const vendasNossas = vendas.filter(o => !isPedidoLuiz(o));
-  const idsPedidoLuiz = new Set(vendas.filter(isPedidoLuiz).map(o => String(o.id)));
 
   // Filtro por empresa aplicado a despesas e vendas
   const filtroEmpresa = (item, campoEmpresa) => {
@@ -11815,9 +11815,6 @@ function DrePage() {
   const entradaEhReceita = (l) => {
     const obs = (l.observacao || "").toLowerCase();
     if (/transfer|pessoal|não é receita|nao e receita|aporte|empr[eé]stimo/.test(obs)) return false;
-    // Entrada de pedido LUIZ (conciliada com o pedido, ou anotada) não é receita nossa
-    if (l.ordem_id && idsPedidoLuiz.has(String(l.ordem_id))) return false;
-    if (/pedido\s*luiz|luiz fernando/.test(obs)) return false;
     const desc = (l.descricao || "").toUpperCase();
     if (/G[OÔ]NDOLAS SUPREMA|SUPREMA INSTALAC/.test(desc)) return false;
     return true;
