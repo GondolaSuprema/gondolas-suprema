@@ -13,6 +13,27 @@ function dataEmissaoBRT() {
   return brt.toISOString().replace(/Z$/, "-03:00");
 }
 
+// Texto obrigatório nas notas de ME/EPP do Simples Nacional
+// (Resolução CGSN 140/2018, art. 59, §4º, II). Vai em informações complementares.
+const TEXTO_SIMPLES = "DOCUMENTO EMITIDO POR ME OU EPP OPTANTE PELO SIMPLES NACIONAL. NAO GERA DIREITO A CREDITO FISCAL DE IPI.";
+
+// UF do destinatário. A Suprema vende para SC: estado vazio = "SC" (decisão do
+// Ale, 8-dez-2026). Aceita sigla ou nome por extenso. Texto que não for estado
+// segue como veio, para a Focus recusar em vez de sair SC sem ninguém ver.
+const UFS = { ACRE: "AC", ALAGOAS: "AL", AMAPA: "AP", AMAZONAS: "AM", BAHIA: "BA", CEARA: "CE",
+  "DISTRITO FEDERAL": "DF", "ESPIRITO SANTO": "ES", GOIAS: "GO", MARANHAO: "MA", "MATO GROSSO": "MT",
+  "MATO GROSSO DO SUL": "MS", "MINAS GERAIS": "MG", PARA: "PA", PARAIBA: "PB", PARANA: "PR",
+  PERNAMBUCO: "PE", PIAUI: "PI", "RIO DE JANEIRO": "RJ", "RIO GRANDE DO NORTE": "RN",
+  "RIO GRANDE DO SUL": "RS", RONDONIA: "RO", RORAIMA: "RR", "SANTA CATARINA": "SC",
+  "SAO PAULO": "SP", SERGIPE: "SE", TOCANTINS: "TO" };
+function ufDestino(estado) {
+  const t = String(estado || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .trim().toUpperCase().replace(/\s+/g, " ");
+  if (!t) return "SC";
+  if (/^[A-Z]{2}$/.test(t)) return t;
+  return UFS[t] || t;
+}
+
 export async function POST(request) {
   const usuario = await requireUser(request);
   if (!usuario) return naoAutorizado();
@@ -159,7 +180,7 @@ export async function POST(request) {
     const destCliente = body.destinatario_cliente === true;
     const docClienteD = (ordem.client?.cnpj || "").replace(/\D/g, "");
     const isClienteCpfD = docClienteD.length === 11;
-    const ufDestD = destCliente ? String(ordem.client?.estado || "SC").toUpperCase() : "SC";
+    const ufDestD = destCliente ? ufDestino(ordem.client?.estado) : "SC";
     const nfeD = {
       data_emissao: dataEmissaoD,
       data_entrada_saida: dataEmissaoD,
@@ -184,6 +205,7 @@ export async function POST(request) {
       telefone_emitente: "48988741847",
       notas_referenciadas: [{ chave_nfe: chaveRef }],
       informacoes_adicionais_fisco: (justificativa || "NF-e de ajuste/estorno de NF-e nao cancelada no prazo legal.").slice(0, 2000),
+      informacoes_adicionais_contribuinte: TEXTO_SIMPLES,
       items: produtosD,
       modalidade_frete: "9",
       valor_produtos: totalNfeD.toFixed(2),
@@ -197,7 +219,7 @@ export async function POST(request) {
       nfeD.numero_destinatario = ordem.client?.numero || "SN";
       nfeD.bairro_destinatario = ordem.client?.bairro || "Nao informado";
       nfeD.municipio_destinatario = ordem.client?.cidade || "Nao informado";
-      nfeD.uf_destinatario = (ordem.client?.estado || "SC").toUpperCase();
+      nfeD.uf_destinatario = ufDestD;
       nfeD.cep_destinatario = ((ordem.client?.cep || "").replace(/\D/g, "").padStart(8, "0")).slice(0, 8) || "00000000";
       const ieRawD = String(ordem.client?.ie || "").trim().toUpperCase();
       const ieLimpaD = ieRawD.replace(/\D/g, "");
@@ -277,21 +299,45 @@ export async function POST(request) {
   // Contribuinte = PJ com inscrição estadual numérica preenchida (e não ISENTO).
   // Mesma regra usada mais abaixo no indicador_inscricao_estadual_destinatario.
   const destEhContribuinte = !destEhCpf && !!ieDestLimpa && !ieDest.startsWith("ISENT");
-  const dentroSC = ordem.client?.estado?.toUpperCase() === "SC";
+  // UF do destinatário: a Suprema vende para SC. Ficha sem estado = SC (decisão
+  // do Ale, 8-dez-2026). Antes, estado vazio dava CFOP 6107 com UF SC na nota.
+  const ufDest = ufDestino(ordem.client?.estado);
+  const dentroSC = ufDest === "SC";
   const cfop = dentroSC ? "5101" : (destEhContribuinte ? "6101" : "6107");
 
-  const totalItens = (ordem.items || []).reduce((s, it) => s + (it.total || 0), 0);
-  const frete = ordem.frete || 0;
-  const totalNfe = ordem.total || 0;
+  // Frete: a Suprema entrega com veículo próprio (modalidade 3) e o frete já
+  // está DENTRO do total do pedido (total = itens − desconto + markup + frete).
+  // Na nota ele vai no campo próprio (valor_frete / vFrete) e os itens são
+  // rateados sobre (total − frete). O valor total da nota não muda.
+  const totalItens = (ordem.items || []).reduce((s, it) => s + (Number(it.total) || 0), 0);
+  const centavos = (v) => Math.round((Number(v) || 0) * 100);
+  const totalCent = centavos(ordem.total);
+  let freteCent = centavos(ordem.frete);
+  if (freteCent < 0 || freteCent >= totalCent) freteCent = 0;
+  const produtosCent = totalCent - freteCent;
 
-  const produtos = (ordem.items || []).map((item, i) => {
+  // Rateio em centavos: cada item arredondado; a sobra vai para o último item,
+  // para a soma dos itens bater exatamente com valor_produtos.
+  const lista = ordem.items || [];
+  const valoresCent = lista.map((item) => totalItens > 0
+    ? Math.round(((Number(item.total) || 0) / totalItens) * produtosCent)
+    : centavos(item.total));
+  if (valoresCent.length && totalItens > 0) {
+    const soma = valoresCent.reduce((a, b) => a + b, 0);
+    valoresCent[valoresCent.length - 1] += produtosCent - soma;
+  }
+  const somaItensCent = valoresCent.reduce((a, b) => a + b, 0);
+  const totalNfeCent = somaItensCent + freteCent;
+  const totalNfe = totalNfeCent / 100;
+
+  const produtos = lista.map((item, i) => {
     let ncm = "94031000";
     const nome = (item.name || "").toLowerCase();
     if (nome.includes("mpp") || nome.includes("porta palete") || nome.includes("mini porta")) {
       ncm = "73089090";
     }
 
-    const valorItem = totalItens > 0 ? (item.total / totalItens) * totalNfe : item.total;
+    const valorItem = valoresCent[i] / 100;
 
     return {
       numero_item: String(i + 1),
@@ -301,11 +347,12 @@ export async function POST(request) {
       cfop: cfop,
       unidade_comercial: "UN",
       quantidade_comercial: String(item.qty || 1),
-      valor_unitario_comercial: (valorItem / (item.qty || 1)).toFixed(4),
+      // 10 casas (limite da Focus/SEFAZ) para unitário × quantidade bater com valor_bruto
+      valor_unitario_comercial: (valorItem / (item.qty || 1)).toFixed(10),
       valor_bruto: valorItem.toFixed(2),
       unidade_tributavel: "UN",
       quantidade_tributavel: String(item.qty || 1),
-      valor_unitario_tributavel: (valorItem / (item.qty || 1)).toFixed(4),
+      valor_unitario_tributavel: (valorItem / (item.qty || 1)).toFixed(10),
       icms_origem: "0",
       icms_situacao_tributaria: "400",
       icms_base_calculo: "0.00",
@@ -331,7 +378,7 @@ export async function POST(request) {
     natureza_operacao: "Venda",
     forma_pagamento: "0",
     tipo_documento: "1",
-    local_destino: ordem.client?.estado?.toUpperCase() === "SC" ? "1" : "2",
+    local_destino: dentroSC ? "1" : "2",
     finalidade_emissao: "1",
     consumidor_final: "1",
     presenca_comprador: "0",
@@ -356,7 +403,7 @@ export async function POST(request) {
     numero_destinatario: ordem.client?.numero || "SN",
     bairro_destinatario: ordem.client?.bairro || "Nao informado",
     municipio_destinatario: ordem.client?.cidade || "Nao informado",
-    uf_destinatario: (ordem.client?.estado || "SC").toUpperCase(),
+    uf_destinatario: ufDest,
     cep_destinatario: ((ordem.client?.cep || "").replace(/\D/g, "").padStart(8, "0")).slice(0, 8) || "00000000",
     // Inscricao Estadual: se cliente é PJ e a ficha tem IE preenchida, manda
     // indicador "1" (contribuinte) + IE. Se for "ISENTO" / vazio / PF, indicador "9".
@@ -378,8 +425,11 @@ export async function POST(request) {
     email_destinatario: ordem.client?.email || "",
     items: produtos,
     modalidade_frete: "3",
-    valor_produtos: totalNfe.toFixed(2),
+    ...(freteCent > 0 ? { valor_frete: (freteCent / 100).toFixed(2) } : {}),
+    valor_produtos: (somaItensCent / 100).toFixed(2),
     valor_total: totalNfe.toFixed(2),
+    // Texto obrigatório do Simples Nacional (Res. CGSN 140/2018, art. 59, §4º, II)
+    informacoes_adicionais_contribuinte: TEXTO_SIMPLES,
     formas_pagamento: [{
       forma_pagamento: "99",
       valor_pagamento: totalNfe.toFixed(2),
