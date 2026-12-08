@@ -10243,7 +10243,7 @@ function PainelPage({ user, irPara }) {
   // Cliente = mesmo telefone (8 últimos dígitos); sem telefone, o lead ligado; sem os dois, o próprio orçamento.
   const chaveCli = (t) => t.f8 || (t.leadId != null ? "lead:" + t.leadId : "orc:" + t.id);
   const fechouDepois = new Map();
-  todosOrc.forEach(t => { if (t.status === "Concluído" || t.status === "Fazer Pedido") { const k = chaveCli(t); fechouDepois.set(k, Math.max(fechouDepois.get(k) || 0, t.ts)); } });
+  todosOrc.forEach(t => { if ((t.status === "Concluído" || t.status === "Fazer Pedido") && !Number.isNaN(t.ts)) { const k = chaveCli(t); fechouDepois.set(k, Math.max(fechouDepois.get(k) || 0, t.ts)); } });
   const aguardandoUnicos = (() => {
     const porCli = new Map();
     todosOrc.forEach(t => {
