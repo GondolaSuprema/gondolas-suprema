@@ -7497,7 +7497,8 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
       .filter(m => m >= 0);
     const respMed = resp.length ? resp.reduce((a, b) => a + b, 0) / resp.length : null;
     const motivos = {};
-    bp.filter(l => (l.status_atendimento || "") === "desistiu" && l.motivo_desistencia)
+    // Lead marcado "desistiu" que depois comprou (ex.: venda ligada pelo Vincular) não entra nos motivos de perda.
+    bp.filter(l => (l.status_atendimento || "") === "desistiu" && l.motivo_desistencia && !converteu(l, "venda"))
       .forEach(l => { motivos[l.motivo_desistencia] = (motivos[l.motivo_desistencia] || 0) + 1; });
     const topMotivo = Object.entries(motivos).sort((a, b) => b[1] - a[1])[0] || null;
     return { total, naoAtend, semOrc, orc, venda, respMed, respN: resp.length, topMotivo };
@@ -9738,7 +9739,7 @@ function Contador({ valor, formato }) {
 const ARENA_TITULOS = { produtos: "Gôndolas × Mini Porta Palete", consultores: "Leads por consultor", meses: "Faturamento mês a mês", vendedores: "Faturamento por vendedor" };
 const ARENA_LEGENDA = {
   produtos: (m, a, compacto) => `R$ vendido por linha de produto, mês da entrega · ${compacto ? "últimos 6 meses" : "mês a mês"} até ${m}/${a}`,
-  consultores: (m, a) => `Leads que chegaram em ${m}/${a}, o que cada um recebeu e no que eles viraram`,
+  consultores: (m, a) => `${m}/${a}: leads que chegaram, orçamentos e vendas de leads de cada consultor`,
   meses: (m, a) => `Vendas concluídas por mês da entrega · até ${m}/${a}`,
   vendedores: () => "Bloco cheio = realizado no mês · vidro = meta",
 };
@@ -9988,7 +9989,7 @@ function MetaDashboard({ d, per, isMobile, aoEscolher, mesAberto }) {
   );
 
   // ── Painel 2: vendedores (mesma escala para todos) ──
-  const vend = d.porV.slice().sort((x, y) => (y.lucro - x.lucro));
+  const vend = [...d.porV.filter(v => !v.outros).sort((x, y) => (y.lucro - x.lucro)), ...d.porV.filter(v => v.outros)];
   const maxV = Math.max(1, ...vend.flatMap(v => [v.gasto, Math.max(0, v.lucro)]));
   const linhaBarra = (valor, cor, rotulo) => (
     <div style={{ display: "grid", gridTemplateColumns: `${isMobile ? 46 : 54}px minmax(0, 1fr) ${isMobile ? 96 : 118}px`, alignItems: "center", gap: 10 }}>
@@ -10157,7 +10158,7 @@ function PainelPage({ user, irPara }) {
       // Mesma regra das vendas: o orçamento RS do Ale fica fora para todos.
       const todos = o.linhas.filter(x => !isOrcamentoRsOculto(x)).map(x => ({
         status: String(x.status || ""), total: Number(x.total) || 0, ts: Date.parse(x.data), data: dataLocal(x.data),
-        id: x.id, vendedorId: x.vendedor_id || "", lucro: Number(x.comissao) || 0,
+        id: x.id, vendedorId: x.vendedor_id || "", lucro: Number(x.comissao) || 0, f8: fone8Casa(x.cliente_telefone), leadId: x.lead_id,
         // mês da venda: quando fechou → entrega → data do orçamento (mesma regra da etapa Vendas da aba Leads)
         mesVenda: x.fechado_em ? mesBRT(x.fechado_em) : x.data_entrega ? String(x.data_entrega).slice(0, 7) : dataLocal(x.data).slice(0, 7),
         // mês da entrega (o mesmo do "Total vendido" do Painel)
@@ -10170,9 +10171,8 @@ function PainelPage({ user, irPara }) {
         // Orçamento ligado a um lead (lead_id) conta só para ele; os outros casam pelo telefone (mesma regra da aba Leads)
         const f = r.lead_id != null ? "lead:" + Number(r.lead_id) : fone8Casa(r.cliente_telefone);
         if (r.lead_id == null && f.length !== 8) return;
-        const e = map.get(f) || { orc: [], venda: [], vendas: [] };
-        e.orc.push(ts);
-        if (String(r.status) === "Concluído" || String(r.status) === "Fazer Pedido") { e.venda.push(ts); e.vendas.push(porIdOrc.get(r.id)); } // mesma regra da aba Leads
+        const e = map.get(f) || { itens: [] };
+        e.itens.push(porIdOrc.get(r.id));
         map.set(f, e);
       });
       setErro(c.erro || l.erro || o.erro);
@@ -10214,7 +10214,9 @@ function PainelPage({ user, irPara }) {
   // Orçamentos feitos (todos os status), pela data do orçamento.
   const diaDe = (t) => Number(t.data.slice(8, 10));
   const orcDoMesDe = (a, m) => todosOrc.filter(t => t.data.slice(0, 7) === mesStr(a, m));
-  const ehVendaOrc = (t) => t.status === "Concluído" || t.status === "Fazer Pedido"; // mesma regra da aba Leads
+  // Venda = orçamento "Concluído" (o que vai para a ADM como venda concluída). Regra do Ale, 07-dez-2026.
+  // "Fazer Pedido" ainda não conta como venda: aparece só no Dinheiro na mesa.
+  const ehVendaOrc = (t) => t.status === "Concluído";
   const orcDoMes = orcDoMesDe(ano, mes);
   const orcDoMesVenda = orcDoMes.filter(ehVendaOrc).length;
   const orcCmp = corte ? orcDoMes.filter(t => diaDe(t) <= corte).length : orcDoMes.length;
@@ -10236,10 +10238,26 @@ function PainelPage({ user, irPara }) {
   // Dinheiro na mesa: retrato de AGORA (não depende do mês escolhido).
   const agora = Date.now();
   const somaOrc = (f) => { const l = todosOrc.filter(f); return { n: l.length, v: l.reduce((s, t) => s + t.total, 0) }; };
+  // Vários orçamentos para o mesmo cliente (Ale, 07-dez-2026): só 1 fecha. No "Aguardando" fica só o mais novo de
+  // cada cliente, e sai o orçamento de cliente que já fechou outro feito na mesma época (até 3 dias antes ou depois).
+  // Cliente = mesmo telefone (8 últimos dígitos); sem telefone, o lead ligado; sem os dois, o próprio orçamento.
+  const chaveCli = (t) => t.f8 || (t.leadId != null ? "lead:" + t.leadId : "orc:" + t.id);
+  const fechouDepois = new Map();
+  todosOrc.forEach(t => { if (t.status === "Concluído" || t.status === "Fazer Pedido") { const k = chaveCli(t); fechouDepois.set(k, Math.max(fechouDepois.get(k) || 0, t.ts)); } });
+  const aguardandoUnicos = (() => {
+    const porCli = new Map();
+    todosOrc.forEach(t => {
+      if (t.status !== "Aguardando Retorno" || Number.isNaN(t.ts)) return;
+      const k = chaveCli(t);
+      if ((fechouDepois.get(k) || 0) >= t.ts - 3 * DIA) return;
+      const at = porCli.get(k); if (!at || t.ts > at.ts) porCli.set(k, t);
+    });
+    return new Set([...porCli.values()].map(t => t.id));
+  })();
   const mesa = {
     pedido: somaOrc(t => t.status === "Fazer Pedido"),
-    d7: somaOrc(t => t.status === "Aguardando Retorno" && t.ts >= agora - 7 * DIA),
-    d30: somaOrc(t => t.status === "Aguardando Retorno" && t.ts >= agora - 30 * DIA),
+    d7: somaOrc(t => aguardandoUnicos.has(t.id) && t.ts >= agora - 7 * DIA),
+    d30: somaOrc(t => aguardandoUnicos.has(t.id) && t.ts >= agora - 30 * DIA),
   };
   const decididos90 = todosOrc.filter(t => t.ts >= agora - 90 * DIA && (ehVendaOrc(t) || ["Desistiu", "Fechou Concorrência", "Não Responde"].includes(t.status)));
   const taxaFecha = decididos90.length ? decididos90.filter(ehVendaOrc).length / decididos90.length : null;
@@ -10255,15 +10273,19 @@ function PainelPage({ user, irPara }) {
   const primeiroNome = String(user?.name || "").trim().split(/\s+/)[0] || "";
   const leadsPendentes = leads.filter(l => (l.status_atendimento || "pendente") === "pendente" && (verTodosLeads || String(l.consultor || "").trim() === primeiroNome)).length;
 
-  // Gráficos só com Alessandro e Willian (Ale, 07-dez-2026). A meta da empresa continua R$ 300 mil/mês.
+  // Gráficos com Alessandro e Willian; os outros vendedores somam em "Outros" (Ale, 07-dez-2026).
   const SELLERS = VENDEDORES.filter(v => v.id === "v1" || v.id === "v3");
-  const META_VEND = 100000; // meta mensal individual por vendedor (a aba Gráficos foi excluída em 18-nov)
+  const META_VEND = 100000; // meta mensal individual por vendedor (Ale, 07-dez-2026: R$ 100 mil cada)
   const CORES_V = { v1: "#F5A623", v3: "#10B981" }; // a cor acompanha a pessoa, não a posição
   const porVendedor = SELLERS.map(v => ({
     nome: v.name, cor: CORES_V[v.id] || COLORS.orange, meta: META_VEND,
     valor: orcs.filter(o => o.vendedorId === v.id && String(o.date || "").slice(0, 7) === mesStr(ano, mes)).reduce((s, o) => s + o.total, 0),
   }));
-  const META_EMPRESA = 300000; // meta do Ale: R$ 300 mil/mês (fixa; não depende de quantos vendedores aparecem no gráfico)
+  { // Outros vendedores (ex.: Adelmo): entram sem meta, só para a soma fechar com o Total vendido
+    const vo = orcs.filter(o => o.vendedorId !== "v1" && o.vendedorId !== "v3" && String(o.date || "").slice(0, 7) === mesStr(ano, mes)).reduce((s, o) => s + o.total, 0);
+    if (vo > 0.5) porVendedor.push({ nome: "Outros", cor: "#8B8C97", meta: 0, valor: vo });
+  }
+  const META_EMPRESA = 200000; // meta da empresa: R$ 200 mil/mês (Ale, 07-dez-2026) = 2 vendedores × R$ 100 mil
   const pctMeta = cur.fat / META_EMPRESA;
   const falta = Math.max(0, META_EMPRESA - cur.fat);
   const diasRestam = ehMesAtual ? diasNoMes - diaHoje : 0;
@@ -10283,14 +10305,22 @@ function PainelPage({ user, irPara }) {
     porFone.forEach(lista => { lista.sort((a, b) => a.t - b.t); lista.forEach((x, i) => { if (lista[i + 1]) fim.set(x.id, lista[i + 1].t - 86400000); }); });
     return fim;
   })();
-  const converteu = (l, tipo) => {
-    const lig = orcMap.get("lead:" + Number(l.id)); // vínculo gravado: vale sem olhar telefone nem data
-    if (lig && (tipo === "venda" ? lig.venda : lig.orc).length) return true;
-    const e = orcMap.get(fone8(l.telefone)); if (!e) return false;
-    const corte = Date.parse(l.criado_em) - 86400000;
+  // Orçamentos do lead: os ligados pelo botão Vincular (qualquer telefone/data) + os do mesmo telefone na janela dele.
+  const orcsDoLeadMap = new Map(leads.map(l => {
+    const lig = orcMap.get("lead:" + Number(l.id))?.itens || [];
+    const e = fone8(l.telefone).length === 8 ? orcMap.get(fone8(l.telefone)) : null;
+    const corteL = Date.parse(l.criado_em) - 86400000;
     const fim = fimJanela.get(l.id);
-    return (tipo === "venda" ? e.venda : e.orc).some(ts => ts >= corte && (fim == null || ts < fim));
-  };
+    const porFone = e ? e.itens.filter(t => t.ts >= corteL && (fim == null || t.ts < fim)) : [];
+    return [l.id, [...lig, ...porFone]];
+  }));
+  const orcsDoLead = (l) => orcsDoLeadMap.get(l.id) || [];
+  const converteu = (l, tipo) => { const os = orcsDoLead(l); return tipo === "venda" ? os.some(ehVendaOrc) : os.length > 0; };
+  // No mês escolhido: o lead recebeu orçamento (data do orçamento) / virou venda (Concluído, mês da entrega,
+  // o mesmo do "Total vendido"). Um lead conta UMA vez, mesmo com vários orçamentos.
+  const msSel = mesStr(ano, mes);
+  const orcNoMes = (l) => orcsDoLead(l).some(t => t.data.slice(0, 7) === msSel);
+  const vendaNoMes = (l) => orcsDoLead(l).some(t => ehVendaOrc(t) && t.mesEntrega === msSel);
   // 📣 Meta × receita × lucro (só admin, 07-dez-2026). Receita e lucro = vendas entregues ("Concluído", pelo mês da
   // entrega — o mesmo "Total vendido" do Painel), de qualquer canal; lucro = coluna Lucro da ADM. Gasto por vendedor
   // é estimado: o gasto de cada mês dividido pela parte dos leads que cada um recebeu da Mariana.
@@ -10316,6 +10346,13 @@ function PainelPage({ user, irPara }) {
       const vs = vendas.filter(t => t.vendedorId === ID_DE[nome]);
       return { nome, gasto: g, leads: nl, receita: vs.reduce((s, t) => s + t.total, 0), lucro: vs.reduce((s, t) => s + t.lucro, 0), nVendas: vs.length };
     });
+    // Outros = Adelmo, lead sem consultor e vendas de outros vendedores: a soma dos cartões fecha com o total.
+    {
+      const gO = gasto - porV.reduce((s, v) => s + v.gasto, 0);
+      const lO = leads.filter(l => setM.has(mesBRT(l.criado_em)) && !["Willian", "Alessandro"].includes(nomeC(l))).length;
+      const vO = vendas.filter(t => t.vendedorId !== "v1" && t.vendedorId !== "v3");
+      if (gO > 0.5 || lO || vO.length) porV.push({ nome: "Outros", outros: true, gasto: Math.max(0, gO), leads: lO, receita: vO.reduce((s, t) => s + t.total, 0), lucro: vO.reduce((s, t) => s + t.lucro, 0), nVendas: vO.length });
+    }
     const semV = gasto - porV.reduce((s, v) => s + v.gasto, 0);
     const ate = linhas.map(r => String(r.ate || "")).sort().slice(-1)[0] || "";
     const primeiro = String(metaInv[0].mes).slice(0, 7);
@@ -10338,7 +10375,7 @@ function PainelPage({ user, irPara }) {
   })();
   const leadsMes = leads.filter(noMes);
   const fTotal = leadsMes.length;
-  const fVenda = leadsMes.filter(l => converteu(l, "venda")).length;
+  const vendasLeadsMes = leads.filter(vendaNoMes).length;
   // Leads recebidos para o cartão: mesmos dias do mês anterior quando o mês está aberto (igual aos outros cartões)
   const leadsDe = (a, m, ateDia) => leads.filter(l => { const d = new Date(l.criado_em); return d.getFullYear() === a && d.getMonth() === m && (!ateDia || d.getDate() <= ateDia); }).length;
   const leadsCmp = corte ? leadsDe(ano, mes, corte) : fTotal;
@@ -10349,18 +10386,22 @@ function PainelPage({ user, irPara }) {
   // com os orçamentos de todos vindos de painel_orcamentos_resumo.
   const ehGestao = user?.role === "admin" || user?.role === "gestor" || user?.role === "vendedor";
   const meuConsultor = String(user?.name || "").trim().split(/\s+/)[0] || "";
-  const CONSULTORES = ["Willian", "Alessandro"]; // Adelmo fora dos gráficos (Ale, 07-dez-2026)
+  const CONSULTORES = ["Willian", "Alessandro"]; // os outros (Adelmo, sem consultor) somam em "Outros" (Ale, 07-dez-2026)
   const nomeConsultor = (l) => String(l.consultor || "").trim() || "Sem consultor";
   const SERIES_LEAD = [
-    { key: "recebidos", nome: "Recebidos", cor: "#3B82F6" },
-    { key: "orcamentos", nome: "Viraram orçamento", cor: "#FBBF24" },
-    { key: "vendas", nome: "Viraram venda", cor: "#14B8A6" },
+    { key: "recebidos", nome: "Leads recebidos", cor: "#3B82F6" },
+    { key: "orcamentos", nome: "Orçamentos", cor: "#FBBF24" },
+    { key: "vendas", nome: "Vendas", cor: "#14B8A6" },
   ];
-  const nomesConsultores = [...CONSULTORES, ...new Set(leadsMes.map(nomeConsultor).filter(n => !CONSULTORES.includes(n) && n !== "Adelmo"))];
-  const porConsultor = nomesConsultores.filter(n => ehGestao || n === meuConsultor).map(nome => {
-    const ls = leadsMes.filter(l => nomeConsultor(l) === nome);
-    return { nome, recebidos: ls.length, orcamentos: ls.filter(l => converteu(l, "orc")).length, vendas: ls.filter(l => converteu(l, "venda")).length };
+  const linhaConsultor = (nome, doConsultor) => ({
+    nome,
+    recebidos: leadsMes.filter(doConsultor).length,
+    orcamentos: leads.filter(l => doConsultor(l) && orcNoMes(l)).length,
+    vendas: leads.filter(l => doConsultor(l) && vendaNoMes(l)).length,
   });
+  const porConsultor = CONSULTORES.filter(n => ehGestao || n === meuConsultor).map(nome => linhaConsultor(nome, l => nomeConsultor(l) === nome));
+  if (ehGestao) { const o = linhaConsultor("Outros", l => !CONSULTORES.includes(nomeConsultor(l))); if (o.recebidos || o.orcamentos || o.vendas) porConsultor.push(o); }
+
 
   const card = { background: COLORS.card, border: `1px solid ${COLORS.border}`, boxShadow: CARD_GLOW, borderRadius: 14, padding: "16px 18px" };
   const cardPalco = { ...card, background: `radial-gradient(120% 90% at 50% 0%, rgba(245,166,35,.09), transparent 62%), ${COLORS.card}` };
@@ -10379,7 +10420,7 @@ function PainelPage({ user, irPara }) {
   // Ordem pedida pelo Ale (07-dez-2026): Total vendido, Leads recebidos, Orçamentos feitos, Vendas feitas.
   const kpis = [
     { lab: "Total vendido", num: cur.fat, formato: fmtMoney, a: curCmp.fat, b: antCmp.fat, serie: serie.map(s => s.y), cor: "#F5A623", nota: agendadoV > 0.5 ? `inclui ${mil(agendadoV)} já agendado` : "" },
-    { lab: "Leads recebidos", num: fTotal, a: leadsCmp, b: leadsAntCmp, serie: serie.map(s => s.leads), cor: "#3B82F6", nota: `${fVenda} ${fVenda === 1 ? "virou" : "viraram"} venda até agora` },
+    { lab: "Leads recebidos", num: fTotal, a: leadsCmp, b: leadsAntCmp, serie: serie.map(s => s.leads), cor: "#3B82F6", nota: `${vendasLeadsMes} ${vendasLeadsMes === 1 ? "venda" : "vendas"} de leads no mês` },
     { lab: "Orçamentos feitos", num: orcDoMes.length, a: orcCmp, b: orcAntCmp, serie: serie.map(s => s.orcs), cor: "#60A5FA", nota: `${orcDoMesVenda} ${orcDoMesVenda === 1 ? "virou" : "viraram"} venda` },
     { lab: "Vendas feitas", num: cur.pedidos, a: curCmp.pedidos, b: antCmp.pedidos, serie: serie.map(s => s.pedidos), cor: "#A78BFA", nota: `entregues no mês${agendado.length ? ` · inclui ${plural(agendado.length, "agendada", "agendadas")}` : ""}` },
   ];
@@ -10403,9 +10444,9 @@ function PainelPage({ user, irPara }) {
   };
   const aria3D = "Gráfico 3D interativo. " + ({
     produtos: "Gôndolas e Mini Porta Palete por mês: " + serie.map(s => `${s.lab} gôndolas ${fmtMoney(s.gondola)}, MPP ${fmtMoney(s.mpp)}`).join("; "),
-    consultores: `Leads por consultor em ${MES_NOMES[mes]} de ${ano}: ` + porConsultor.map(c => `${c.nome}, ${c.recebidos} recebidos, ${c.orcamentos} viraram orçamento, ${c.vendas} viraram venda`).join("; "),
+    consultores: `Leads por consultor em ${MES_NOMES[mes]} de ${ano}: ` + porConsultor.map(c => `${c.nome}, ${c.recebidos} leads recebidos, ${c.orcamentos} com orçamento, ${c.vendas} vendas`).join("; "),
     meses: "Faturamento mês a mês: " + serie.map(s => `${s.lab} ${fmtMoney(s.y)}`).join(", "),
-    vendedores: "Faturamento por vendedor: " + porVendedor.map(v => `${v.nome} ${fmtMoney(v.valor)} de ${fmtMoney(v.meta)} de meta`).join("; "),
+    vendedores: "Faturamento por vendedor: " + porVendedor.map(v => v.meta ? `${v.nome} ${fmtMoney(v.valor)} de ${fmtMoney(v.meta)} de meta` : `${v.nome} ${fmtMoney(v.valor)}`).join("; "),
   })[vista3D];
   const milhar = (v) => v >= 999500 ? decimal(v / 1e6) + " mi" : v >= 9950 ? Math.round(v / 1000) + "k" : v >= 1000 ? decimal(v / 1000) + "k" : String(Math.round(v));
   // Grade dos meses sem fileira pela metade: até 8 numa linha (3 no celular, últimos 6), senão 2 linhas iguais.
@@ -10651,14 +10692,13 @@ function PainelPage({ user, irPara }) {
                           <div key={s.key} style={{ display: "flex", alignItems: "center", gap: 8, margin: "5px 0", fontSize: 12.5, fontFamily: "'DM Sans', sans-serif", color: COLORS.textMuted }}>
                             <span style={{ width: 9, height: 9, borderRadius: 2, background: s.cor, flexShrink: 0 }} />
                             <span style={{ flex: 1 }}>{s.nome}</span>
-                            {si > 0 && <span style={{ color: COLORS.textDim, fontSize: 11.5, fontVariantNumeric: "tabular-nums" }}>{pctBR(c.recebidos ? c[s.key] / c.recebidos : 0)}</span>}
                             <b style={{ color: COLORS.white, fontSize: 14, minWidth: 26, textAlign: "right", fontVariantNumeric: "tabular-nums" }}><Contador valor={c[s.key]} /></b>
                           </div>
                         ))}
                       </CartaoTilt>
                     ))}
                   </div>
-                  <p style={{ ...capS, margin: "12px 0 0" }}>Conta os leads que CHEGARAM neste mês e no que eles viraram, mesmo que a venda tenha fechado depois. Venda fechada agora de um lead antigo aparece no mês em que o lead chegou. Liga pelo telefone ou pelo botão Vincular da aba Leads. Venda = orçamento "Concluído" ou "Fazer Pedido".</p>
+                  <p style={{ ...capS, margin: "12px 0 0" }}>Tudo no mês escolhido: leads que chegaram; leads que receberam orçamento (pela data do orçamento); leads que viraram venda (orçamento "Concluído", pelo mês da entrega, mesmo que o lead tenha chegado antes). Cliente com vários orçamentos conta uma vez. O orçamento liga ao lead pelo telefone ou pelo botão Vincular da aba Leads.</p>
                 </>
               )}
               {vista3D === "meses" && (
@@ -10680,7 +10720,7 @@ function PainelPage({ user, irPara }) {
                     <CartaoTilt key={v.nome} atraso={i * 90} estilo={{ background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: 12, padding: "12px 14px" }}>
                       <div style={{ color: COLORS.text, fontSize: 14, fontWeight: 700, fontFamily: "'DM Sans', sans-serif" }}>{v.nome}</div>
                       <div style={{ color: COLORS.white, fontSize: 17, fontWeight: 800, margin: "4px 0 2px", fontFamily: "'DM Sans', sans-serif", fontVariantNumeric: "tabular-nums" }}><Contador valor={v.valor} formato={fmtMoney} /></div>
-                      <div style={{ color: COLORS.textMuted, fontSize: 12, fontFamily: "'DM Sans', sans-serif" }}>{pctBR(v.valor / v.meta)} da meta de {fmtMoney(v.meta)}</div>
+                      <div style={{ color: COLORS.textMuted, fontSize: 12, fontFamily: "'DM Sans', sans-serif" }}>{v.meta ? `${pctBR(v.valor / v.meta)} da meta de ${fmtMoney(v.meta)}` : "sem meta individual"}</div>
                     </CartaoTilt>
                   ))}
                 </div>

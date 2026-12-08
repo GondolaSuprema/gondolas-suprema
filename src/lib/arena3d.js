@@ -72,11 +72,11 @@ function vistaVendedores({ vendedores }, compacto) {
   const itens = [], rotulos = [];
   vendedores.forEach((v, i) => {
     const x = (i - (vendedores.length - 1) / 2) * sep;
-    const altMeta = (v.meta / max) * ALT_MAX;
-    itens.push({ id: `v:${v.nome}:meta`, tipo: "vidro", x, y: 0.01, z: 0, w: w + 0.3, d: w + 0.3, h: altMeta, cor: v.cor, detalhe: `${v.nome}: meta de ${moeda(v.meta)}`, atraso: i * 130 });
+    const altMeta = v.meta ? (v.meta / max) * ALT_MAX : 0;
+    if (v.meta) itens.push({ id: `v:${v.nome}:meta`, tipo: "vidro", x, y: 0.01, z: 0, w: w + 0.3, d: w + 0.3, h: altMeta, cor: v.cor, detalhe: `${v.nome}: meta de ${moeda(v.meta)}`, atraso: i * 130 });
     itens.push({
       id: `v:${v.nome}:real`, tipo: "caixa", x, y: 0.01, z: 0, w, d: w, h: Math.max(MIN_ALT, (v.valor / max) * ALT_MAX), cor: v.cor,
-      valor: v.valor, fmt: (n) => `${moeda(n)}\n${pct(n / v.meta)} da meta`, rotuloY: altMeta + 0.15, detalhe: `${v.nome}: ${moeda(v.valor)} (${pct(v.valor / v.meta)} da meta)`, atraso: 130 + i * 130,
+      valor: v.valor, fmt: (n) => (v.meta ? `${moeda(n)}\n${pct(n / v.meta)} da meta` : moeda(n)), rotuloY: v.meta ? altMeta + 0.15 : undefined, detalhe: v.meta ? `${v.nome}: ${moeda(v.valor)} (${pct(v.valor / v.meta)} da meta)` : `${v.nome}: ${moeda(v.valor)} (sem meta individual)`, atraso: 130 + i * 130,
     });
     rotulos.push({ id: `v:${v.nome}:n`, x, y: 0.02, z: (w + 0.3) / 2 + 0.45, texto: String(v.nome).split(" ")[0], forte: true });
   });
@@ -549,7 +549,7 @@ export function criarArena({ canvas, camadaRotulos, semMovimento = false, compac
     }
   }
 
-  // Vistos de cima ou de baixo, os discos do funil ficam no mesmo ponto da tela: as etiquetas descem em coluna.
+  // Etiquetas em pílula que caem no mesmo ponto da tela descem em coluna.
   function afastarPilulas() {
     let ultimo = -Infinity;
     textos.forEach(t => {
