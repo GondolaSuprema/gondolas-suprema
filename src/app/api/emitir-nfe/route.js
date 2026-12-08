@@ -312,8 +312,15 @@ export async function POST(request) {
   const totalItens = (ordem.items || []).reduce((s, it) => s + (Number(it.total) || 0), 0);
   const centavos = (v) => Math.round((Number(v) || 0) * 100);
   const totalCent = centavos(ordem.total);
-  let freteCent = centavos(ordem.frete);
-  if (freteCent < 0 || freteCent >= totalCent) freteCent = 0;
+  const freteCent = centavos(ordem.frete);
+  // Trava: valores que não fecham viram erro aqui, sem chamar a Focus. Antes a
+  // SEFAZ recusava; com o rateio novo uma nota de valor errado poderia sair.
+  if (!(totalCent > 0)) {
+    return Response.json({ success: false, status: "erro", mensagem: "Pedido sem valor total. Confira o pedido antes de emitir." });
+  }
+  if (freteCent < 0 || freteCent >= totalCent) {
+    return Response.json({ success: false, status: "erro", mensagem: "Frete do pedido (R$ " + (freteCent / 100).toFixed(2) + ") não pode ser maior ou igual ao total (R$ " + (totalCent / 100).toFixed(2) + ")." });
+  }
   const produtosCent = totalCent - freteCent;
 
   // Rateio em centavos: cada item arredondado; a sobra vai para o último item,
@@ -328,7 +335,21 @@ export async function POST(request) {
   }
   const somaItensCent = valoresCent.reduce((a, b) => a + b, 0);
   const totalNfeCent = somaItensCent + freteCent;
+  if (valoresCent.some((v) => v < 0)) {
+    return Response.json({ success: false, status: "erro", mensagem: "Há item com valor negativo no pedido. A nota não aceita item negativo: lance o desconto no pedido, não como item." });
+  }
+  if (!lista.length || totalNfeCent !== totalCent) {
+    return Response.json({ success: false, status: "erro", mensagem: "Os itens não fecham com o total do pedido (itens + frete = R$ " + (totalNfeCent / 100).toFixed(2) + ", pedido = R$ " + (totalCent / 100).toFixed(2) + "). Confira os itens antes de emitir." });
+  }
   const totalNfe = totalNfeCent / 100;
+
+  // Frete por item: a SEFAZ exige que o frete do total seja a soma do frete dos
+  // itens (rejeição 535). Rateado pelo valor de cada item; sobra no último.
+  const freteItemCent = valoresCent.map((v) => somaItensCent > 0 ? Math.round((v / somaItensCent) * freteCent) : 0);
+  if (freteCent > 0 && freteItemCent.length) {
+    const somaF = freteItemCent.reduce((a, b) => a + b, 0);
+    freteItemCent[freteItemCent.length - 1] += freteCent - somaF;
+  }
 
   const produtos = lista.map((item, i) => {
     let ncm = "94031000";
@@ -353,6 +374,7 @@ export async function POST(request) {
       unidade_tributavel: "UN",
       quantidade_tributavel: String(item.qty || 1),
       valor_unitario_tributavel: (valorItem / (item.qty || 1)).toFixed(10),
+      ...(freteItemCent[i] > 0 ? { valor_frete: (freteItemCent[i] / 100).toFixed(2) } : {}),
       icms_origem: "0",
       icms_situacao_tributaria: "400",
       icms_base_calculo: "0.00",
