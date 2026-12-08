@@ -7300,7 +7300,10 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
   const labelStatus = (s) => s === "atendido" || s === "convertido" ? "Atendido" : s === "aguardando" ? "Aguardando cliente" : s === "desistiu" ? "Desistiu" : "Pendente";
   // Lead ↔ orçamento: mesmo telefone (8 últimos díg.) e orçamento feito a partir da chegada do lead (−1 dia).
   // Vale com ou sem o botão "Fazer orçamento". Orçamento ANTERIOR ao lead = cliente que voltou (recompra).
+  // ehVenda = o cliente FECHOU (Concluído ou Fazer Pedido): o lead vai para a etapa 4 e sai do "cobrar retorno".
+  // Nos NÚMEROS de venda só conta "Concluído" (ehConcluido), igual ao Painel e à ADM (Ale, 07-dez-2026).
   const ehVenda = (s) => s === "Concluído" || s === "Fazer Pedido"; // Fazer Pedido = cliente fechou, falta pedir ao fornecedor
+  const ehConcluido = (s) => s === "Concluído";
   const ORC_PERDIDO = ["Desistiu", "Fechou Concorrência"];
   const corOrcStatus = { "Aguardando Retorno": "#3B82F6", "Fazer Pedido": "#8B5CF6", "Não Responde": "#9CA3AF", "Desistiu": "#F87171", "Fechou Concorrência": "#34D399", "Concluído": "#10B981" };
   const corteLead = (l) => Date.parse(l.criado_em) - 86400000;
@@ -7373,7 +7376,9 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
   const verRetorno = ativos.filter(l => st(l) !== "pendente" && converteu(l, "orc") && !converteu(l, "venda") && !perdidoNoOrc(l));
   // Cliente que voltou: já tinha orçamento antes deste lead, ou o lead foi reaberto (já fora atendido / já tem orçamento)
   const clienteVoltou = (l) => orcAntes(l) || (st(l) === "pendente" && (!!l.primeiro_contato_em || orcsDoLead(l).length > 0));
-  const vendaDoLead = (l) => orcsDoLead(l).find(o => ehVenda(o.status)); // orçamento que fechou (mais recente)
+  // Orçamento que fechou: o Concluído mais recente; sem Concluído, o Fazer Pedido mais recente (assim os números,
+  // que só contam Concluído, e a etapa 4 olham o mesmo orçamento).
+  const vendaDoLead = (l) => { const os = orcsDoLead(l); return os.find(o => ehConcluido(o.status)) || os.find(o => ehVenda(o.status)); };
   // Mês da venda: quando fechou (botão Fechou / "Fazer Pedido") → senão a entrega (Concluído, mesma regra da ADM)
   // → senão a data do orçamento. data_entrega é só data (AAAA-MM-DD): pega o mês pela string, sem fuso.
   const mesVenda = (o) => !o ? "" : o.fechadoEm ? mesBRT(o.fechadoEm) : o.entrega ? String(o.entrega).slice(0, 7) : mesBRT(new Date(o.ts).toISOString());
@@ -7397,7 +7402,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
     return [...porOrc.values()];
   })();
   const vendas = vendasTodas.filter(l => mesVenda(vendaDoLead(l)) === mesVendas);
-  const viraramVenda = vendasTodas.length;
+  const viraramVenda = vendasTodas.filter(l => ehConcluido(vendaDoLead(l)?.status)).length; // só Concluído
   // Venda fechada na aba Orçamentos (sem o botão "Fechou"): o lead atendido vira "convertido" aqui, 1x por carga.
   // Só atendido/aguardando — lead "pendente" (cliente que voltou a chamar) fica na etapa 1 esperando contato.
   // O filtro de status no update impede sobrescrever algo que outra tela mudou nesse meio-tempo.
@@ -7464,7 +7469,10 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
   const diasOrcado = (l) => { const u = orcsDoLead(l)[0]; return u ? diasCalendario(u.ts) : 0; };
   const orcPerdido = (l) => ORC_PERDIDO.includes(orcsDoLead(l)[0]?.status); // só acontece em fixado 📌 (os outros saem da etapa)
   const valorAguardando = verRetorno.reduce((s, l) => { const u = orcsDoLead(l)[0]; return s + (u && !u.oculto && !orcPerdido(l) ? u.total : 0); }, 0);
-  const valorVendido = vendas.reduce((s, l) => { const v = vendaDoLead(l); return s + (v && !v.oculto ? v.total : 0); }, 0);
+  const vendasConcl = vendas.filter(l => ehConcluido(vendaDoLead(l)?.status));
+  const valorVendido = vendasConcl.reduce((s, l) => { const v = vendaDoLead(l); return s + (v && !v.oculto ? v.total : 0); }, 0);
+  const faltaPedido = vendas.filter(l => vendaDoLead(l)?.status === "Fazer Pedido");
+  const valorFaltaPedido = faltaPedido.reduce((s, l) => { const v = vendaDoLead(l); return s + (v && !v.oculto ? v.total : 0); }, 0);
   // Parados além do prazo da etapa → card e faixa pedem uma decisão (nada sai sozinho)
   const diasAtendido = (l) => (l.primeiro_contato_em ? diasCalendario(l.primeiro_contato_em) : 0);
   const paradosOrcar = semOrcamento.filter(l => diasAtendido(l) >= DIAS_DECIDIR.sem_orcamento).length;
@@ -7490,7 +7498,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
     const naoAtend = bp.filter(l => st(l) === "pendente").length; // = etapa 1
     const semOrc = bp.filter(l => st(l) !== "pendente" && st(l) !== "desistiu" && !converteu(l, "orc")).length; // = etapa 2 (convertido com venda já sai por ter orçamento)
     const orc = bp.filter(l => converteu(l, "orc")).length;
-    const venda = bp.filter(l => converteu(l, "venda")).length;
+    const venda = bp.filter(l => orcsDoLead(l).some(o => ehConcluido(o.status))).length; // só Concluído conta como venda
     const resp = bp
       .filter(l => l.primeiro_contato_em && l.criado_em)
       .map(l => (new Date(l.primeiro_contato_em) - new Date(l.criado_em)) / 60000)
@@ -7530,9 +7538,9 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
     const investido = linhas.reduce((s, r) => s + (Number(r.valor) || 0), 0);
     const ate = linhas.map(r => String(r.ate || "")).sort().slice(-1)[0];
     const noMesSel = (o) => periodoDes === "mes" ? mesVenda(o) === mesAtual : desde(mesVenda(o));
-    const vendasLead = vendasLeadTodos.filter(l => noMesSel(vendaDoLead(l)));
+    const vendasLead = vendasLeadTodos.filter(l => ehConcluido(vendaDoLead(l)?.status) && noMesSel(vendaDoLead(l)));
     const valorLeads = vendasLead.reduce((s, l) => s + valorVendaLead(l), 0);
-    const vendasGeral = orcLista.filter(o => ehVenda(o.status) && noMesSel(o));
+    const vendasGeral = orcLista.filter(o => ehConcluido(o.status) && noMesSel(o));
     const valorGeral = vendasGeral.reduce((s, o) => s + o.total, 0);
     const leadsN = mariana.filter(l => periodoDes === "mes" ? noPeriodo(l) : desde(mesBRT(l.criado_em))).length;
     return { investido, ate, ini, leadsN, cpl: leadsN ? investido / leadsN : null, nVendasLead: vendasLead.length, valorLeads,
@@ -7739,7 +7747,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
             <button onClick={() => mudarMesVendas(1)} disabled={mesVendas >= mesAtual} aria-label="Próximo mês" style={{ width: 32, height: 32, borderRadius: 8, cursor: mesVendas >= mesAtual ? "default" : "pointer", background: COLORS.surface, color: COLORS.text, border: `1px solid ${COLORS.border}`, fontSize: 16, fontWeight: 700, opacity: mesVendas >= mesAtual ? 0.35 : 1 }}>›</button>
             {mesVendas !== mesAtual && <button onClick={() => setMesVendas(mesAtual)} style={{ background: "none", border: "none", color: COLORS.accent, fontWeight: 700, cursor: "pointer", textDecoration: "underline", padding: "0 4px", fontSize: 13 }}>Mês atual</button>}
           </div>
-          <span>🏆 <b style={{ color: COLORS.success }}>{vendas.length}</b> venda{vendas.length === 1 ? "" : "s"} no mês · <b style={{ color: COLORS.success }}>{fmtMoney(valorVendido)}</b>{termo && <span style={{ color: COLORS.textMuted, fontWeight: 400 }}> · a busca procura em todos os meses</span>}</span>
+          <span>🏆 <b style={{ color: COLORS.success }}>{vendasConcl.length}</b> venda{vendasConcl.length === 1 ? "" : "s"} no mês · <b style={{ color: COLORS.success }}>{fmtMoney(valorVendido)}</b>{faltaPedido.length > 0 && <span style={{ color: "#A78BFA" }}> · {faltaPedido.length} {faltaPedido.length === 1 ? "fechou e aguarda" : "fecharam e aguardam"} o pedido ({fmtMoney(valorFaltaPedido)}), ainda não conta como venda</span>}{termo && <span style={{ color: COLORS.textMuted, fontWeight: 400 }}> · a busca procura em todos os meses</span>}</span>
         </div>
       )}
       {ehGestao && !loading && base.length > 0 && (
@@ -7894,6 +7902,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
                     {v && <span>fechou em {new Date(dataVenda(v)).toLocaleDateString("pt-BR")}{!v.oculto ? ` · por ${nomeVendedor(v.vendedorId)}` : ""}</span>}
                     {l.consultor && <span>lead do {l.consultor}</span>}
                     {v && !v.oculto && chip(v.status, corOrcStatus[v.status] || COLORS.success)}
+                    {v && v.status === "Fazer Pedido" && <span style={{ color: "#A78BFA", fontWeight: 600 }}>falta o pedido · ainda não conta como venda</span>}
                   </div>
                 </div>
                 {v && !v.oculto && <div style={{ fontSize: 18, fontWeight: 800, color: COLORS.success, fontVariantNumeric: "tabular-nums" }}>{fmtMoney(v.total)}</div>}
