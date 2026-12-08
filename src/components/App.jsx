@@ -2693,6 +2693,15 @@ function isOrcamentoRsOculto(o) {
   return estado === "RS" && vendedorId === "v1";
 }
 
+// ─── PEDIDO "LUIZ" (regra do Ale, 7-dez-2026) ───
+// Venda com nº de pedido LUIZ é do Luiz: a Suprema tira a nota certinho, mas não é venda nossa.
+// Fica FORA das vendas, do Painel (gráficos), da aba Leads e do DRE.
+// Continua aparecendo na ADM, Logística e NF (entrega e nota seguem normais).
+function isPedidoLuiz(o) {
+  if (!o) return false;
+  return /\bLUIZ\b/.test(String(o.numero_pedido ?? o.numeroPedido ?? "").toUpperCase());
+}
+
 // Determina se o usuario atual deve ver os orcamentos RS-ocultos.
 // So o proprio Alessandro ve.
 function podeVerOrcamentosRsOcultos(user) {
@@ -7038,7 +7047,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
     const [m, o] = await Promise.all([
       buscarTudo((de, ate) => supabase.from("mariana_leads").select("*").order("criado_em", { ascending: false }).order("id").range(de, ate)),
       // Cada um lê os orçamentos que a RLS libera (o vendedor, só os dele).
-      buscarTudo((de, ate) => supabase.from("orcamentos").select("id, cliente_telefone, cliente_empresa, cliente_responsavel, cliente_estado, cliente_cidade, vendedor_id, status, total, data, data_entrega, fechado_em, lead_id, vinculo_lead_recusado_em").order("id").range(de, ate)),
+      buscarTudo((de, ate) => supabase.from("orcamentos").select("id, cliente_telefone, cliente_empresa, cliente_responsavel, cliente_estado, cliente_cidade, vendedor_id, status, total, data, data_entrega, fechado_em, lead_id, vinculo_lead_recusado_em, numero_pedido").order("id").range(de, ate)),
     ]);
     if (silencioso && (m.error || o.error)) return;
     if (m.error) setErro(m.error.message); else setMariana(m.data || []);
@@ -7050,6 +7059,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
       const porLead = new Map();
       const lista0 = [];
       (o.data || []).forEach(r => {
+        if (isPedidoLuiz(r)) return; // pedido LUIZ não é venda nossa: fora da aba Leads (Ale, 7-dez)
         const f = fone8(r.cliente_telefone);
         const ts = Date.parse(r.data); if (Number.isNaN(ts)) return;
         const leadId = r.lead_id == null ? null : Number(r.lead_id);
@@ -10151,7 +10161,7 @@ function PainelPage({ user, irPara }) {
         buscarTudo((de, ate) => supabase.rpc("painel_orcamentos_resumo").select("id, data_entrega, data, total, frete, vendedor_id, cliente_estado, v_gondola, v_mpp, v_outros").eq("status", "Concluído").order("id").range(de, ate)),
         buscarTudo((de, ate) => supabase.from("mariana_leads").select("id, telefone, criado_em, status_atendimento, consultor").order("id").range(de, ate)),
         // Admin: + fechado_em e comissao (lucro, = coluna Lucro da ADM) para as vistas do Meta. Os outros papéis não recebem.
-        buscarTudo((de, ate) => fonteOrc("id, cliente_telefone, status, data, lead_id, total, data_entrega, vendedor_id, cliente_estado" + (user?.role === "admin" ? ", fechado_em, comissao" : "")).order("id").range(de, ate)),
+        buscarTudo((de, ate) => fonteOrc("id, cliente_telefone, status, data, lead_id, total, data_entrega, vendedor_id, cliente_estado" + (doVendedor ? "" : ", numero_pedido") + (user?.role === "admin" ? ", fechado_em, comissao" : "")).order("id").range(de, ate)),
       ]);
       if (!vivo) return;
       // timestamptz vem em UTC: orçamento das 21h de Brasília no último dia do mês caía no mês seguinte.
@@ -10160,12 +10170,16 @@ function PainelPage({ user, irPara }) {
         const d = new Date(t); if (Number.isNaN(d.getTime())) return t;
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
       };
-      const conc = c.linhas.filter(x => !isOrcamentoRsOculto(x)).map(x => ({
+      // Pedido LUIZ fica fora de tudo no Painel (Ale, 7-dez). A função do banco já tira para todos;
+      // para admin/gestor, que leem a tabela, tira também aqui pelo id (vale mesmo antes da função nova).
+      const idsLuiz = new Set(o.linhas.filter(isPedidoLuiz).map(x => String(x.id)));
+      const fora = (x) => isOrcamentoRsOculto(x) || isPedidoLuiz(x) || idsLuiz.has(String(x.id));
+      const conc = c.linhas.filter(x => !fora(x)).map(x => ({
         date: x.data_entrega || dataLocal(x.data), total: Number(x.total) || 0, vendedorId: x.vendedor_id,
         gondola: Number(x.v_gondola) || 0, mpp: Number(x.v_mpp) || 0, outros: Number(x.v_outros) || 0, frete: Number(x.frete) || 0,
       }));
       // Mesma regra das vendas: o orçamento RS do Ale fica fora para todos.
-      const todos = o.linhas.filter(x => !isOrcamentoRsOculto(x)).map(x => ({
+      const todos = o.linhas.filter(x => !fora(x)).map(x => ({
         status: String(x.status || ""), total: Number(x.total) || 0, ts: Date.parse(x.data), data: dataLocal(x.data),
         id: x.id, vendedorId: x.vendedor_id || "", lucro: Number(x.comissao) || 0, f8: fone8Casa(x.cliente_telefone), leadId: x.lead_id,
         // mês da venda: quando fechou → entrega → data do orçamento (mesma regra da etapa Vendas da aba Leads)
@@ -10175,7 +10189,7 @@ function PainelPage({ user, irPara }) {
       }));
       const porIdOrc = new Map(todos.map(t => [t.id, t]));
       const map = new Map();
-      o.linhas.filter(r => !isOrcamentoRsOculto(r)).forEach(r => {
+      o.linhas.filter(r => !fora(r)).forEach(r => {
         const ts = Date.parse(r.data); if (Number.isNaN(ts)) return;
         // Orçamento ligado a um lead (lead_id) conta só para ele; os outros casam pelo telefone (mesma regra da aba Leads)
         const f = r.lead_id != null ? "lead:" + Number(r.lead_id) : fone8Casa(r.cliente_telefone);
@@ -11777,6 +11791,12 @@ function DrePage() {
     load();
   }, []);
 
+  // Pedido LUIZ (Ale, 7-dez): a nota sai pela Suprema, mas não é venda nossa → fora da receita,
+  // do "A Receber" e da contagem de vendas do DRE. Só o RBT12 (base do Simples) continua com
+  // elas, porque a nota foi emitida pelo CNPJ e o imposto é calculado sobre ela.
+  const vendasNossas = vendas.filter(o => !isPedidoLuiz(o));
+  const idsPedidoLuiz = new Set(vendas.filter(isPedidoLuiz).map(o => String(o.id)));
+
   // Filtro por empresa aplicado a despesas e vendas
   const filtroEmpresa = (item, campoEmpresa) => {
     if (empresaSel === "todos") return true;
@@ -11795,6 +11815,9 @@ function DrePage() {
   const entradaEhReceita = (l) => {
     const obs = (l.observacao || "").toLowerCase();
     if (/transfer|pessoal|não é receita|nao e receita|aporte|empr[eé]stimo/.test(obs)) return false;
+    // Entrada de pedido LUIZ (conciliada com o pedido, ou anotada) não é receita nossa
+    if (l.ordem_id && idsPedidoLuiz.has(String(l.ordem_id))) return false;
+    if (/pedido\s*luiz|luiz fernando/.test(obs)) return false;
     const desc = (l.descricao || "").toUpperCase();
     if (/G[OÔ]NDOLAS SUPREMA|SUPREMA INSTALAC/.test(desc)) return false;
     return true;
@@ -11820,7 +11843,7 @@ function DrePage() {
     // (Corrige bug da auditoria: antes filtrava por data_pagamento no futuro — mas data_pagamento
     //  é carimbado quando a venda JÁ foi paga (passado), então o card mostrava o que ACABOU de entrar,
     //  o oposto de "a receber". Agora conta o que falta receber: sem data_pagamento e sem valor_recebido.)
-    const receber30d = vendas
+    const receber30d = vendasNossas
       .filter(o => !isOrcamentoRsOculto(o))
       .filter(o => filtroEmpresa(o, "venda_empresa_recebedora"))
       .filter(o => !o.data_pagamento && !(Number(o.valor_recebido) > 0))
@@ -11885,7 +11908,7 @@ function DrePage() {
   // Receita usa data_entrega (regime de competencia). Fallback: data do orcamento.
   // Orcamentos RS-ocultos do Ale ficam fora da DRE consolidada.
   const calcularMes = (mes) => {
-    const vendasMes = vendas.filter(o => {
+    const vendasMes = vendasNossas.filter(o => {
       if (isOrcamentoRsOculto(o)) return false;
       if (!filtroEmpresa(o, "venda_empresa_recebedora")) return false;
       const ref = o.data_entrega || o.data;
