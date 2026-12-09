@@ -10930,6 +10930,22 @@ function FinanceiroPage({ user }) {
     if (data) setBoletos(data);
   };
 
+  // Espelho do boleto no Financeiro (Ale, 9-dez-2026): o boleto "bol-<fornecedor>-<doc>-<parcela>"
+  // tem uma despesa "forn_...|<doc>-<parcela>|<FORNECEDOR>" (aba Fornecedores / DRE). Ao pagar ou
+  // reabrir o boleto, a despesa acompanha. Boleto sem espelho (ex.: cliente pagador) não muda nada.
+  const sincronizarEspelhoBoleto = async (id, de, para) => {
+    const chave = String(id || "").replace(/^bol-[a-z0-9]+-/i, "");
+    if (!chave || chave === id || !/^[A-Za-z0-9]+-\d+$/.test(chave)) return;
+    const { data, error } = await supabase.from("despesas").update({ status: para })
+      .like("id", "forn_%|" + chave + "|%").eq("status", de).select("id");
+    if (error) { notify("Boleto atualizado, mas a despesa do Financeiro não mudou: " + error.message, "erro"); return; }
+    const ids = new Set((data || []).map(d => d.id));
+    if (!ids.size) return;
+    const mudar = (lista) => lista.map(d => ids.has(d.id) ? { ...d, status: para } : d);
+    setFornecedores(mudar);
+    setDespesas(mudar);
+  };
+
   // Marca boleto como pago
   const marcarBoletoPago = async (id) => {
     if (somenteLeitura) return;
@@ -10938,6 +10954,7 @@ function FinanceiroPage({ user }) {
     if (error) { notify("Não foi possível marcar como pago: " + error.message, "erro"); return; }
     setBoletos(prev => prev.map(b => b.id === id ? { ...b, status: "pago", data_pagamento: agora } : b));
     notify("Boleto marcado como pago", "ok");
+    await sincronizarEspelhoBoleto(id, "Em Aberto", "Pago");
   };
 
   // Volta boleto pra pendente (se marcou pago por engano)
@@ -10947,6 +10964,7 @@ function FinanceiroPage({ user }) {
     if (error) { notify("Não foi possível reabrir: " + error.message, "erro"); return; }
     setBoletos(prev => prev.map(b => b.id === id ? { ...b, status: "pendente", data_pagamento: null } : b));
     notify("Boleto reaberto (voltou a pendente)", "info");
+    await sincronizarEspelhoBoleto(id, "Pago", "Em Aberto");
   };
 
   // Edição inline de vencimento/valor direto na lista de boletos.
