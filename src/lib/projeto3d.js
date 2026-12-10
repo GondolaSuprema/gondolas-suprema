@@ -1595,7 +1595,14 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     passeio.teclas.add(e.code);
     pedirQuadro(2);
   };
-  const aoPerderFoco = () => { passeio.teclas.clear(); };
+  // Saiu do app ou trocou de aba no meio do passeio: o "soltar" do dedo ou da tecla pode não chegar, e a pessoa
+  // voltaria andando sozinha. Para tudo (teclas, controle de andar e dedos na tela); o destino tocado continua.
+  const aoPerderFoco = () => {
+    passeio.teclas.clear();
+    passeio.joy.x = passeio.joy.y = 0;
+    toques.clear();
+  };
+  const aoTrocarVisibilidade = () => { if (document.visibilityState === "hidden") aoPerderFoco(); };
 
   // ── Pós-processamento ──
   const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: compacto ? 2 : 4 }));
@@ -1634,12 +1641,16 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     reflexoAlvo.setSize(Math.ceil(uReflexo.uTela.value.x / 4), Math.ceil(uReflexo.uTela.value.y / 4));
   }
 
+  // Em monitor grande, a nitidez 2 passa de 14 milhões de pixels por quadro e pesa no computador sem melhorar o que se vê.
+  // Limita a cerca de 4 milhões (mais que uma tela Full HD inteira). A imagem baixada não passa por aqui.
+  const MAX_PIXELS_TELA = 4e6;
+  const limitarNitidez = (pr) => Math.max(0.5, Math.min(pr, Math.sqrt(MAX_PIXELS_TELA / (W * H_TELA))));
   function ajustarTela() {
     const pai = canvas.parentElement;
     const novoW = Math.max(1, pai.clientWidth), novoH = Math.max(1, pai.clientHeight);
     if (novoW === W && novoH === H_TELA) return;
     W = novoW; H_TELA = novoH;
-    definirNitidez(renderer.getPixelRatio());
+    definirNitidez(limitarNitidez(renderer.getPixelRatio()));
     camera.aspect = W / H_TELA;
     ajustarLente();
     if (!passeio.ativo && estado.vista) irPara(estado.vista, !iniciado);
@@ -1704,7 +1715,7 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     if (voo || mexeu || controles.autoRotate || quadrosPedidos > 1) ultimoMovimento = agora;
     const movendo = agora - ultimoMovimento < 140;
     if (gtao.enabled === movendo) { gtao.enabled = !movendo; pedirQuadro(1); }
-    const nitidez = movendo ? nitidezGirando : NITIDEZ_PARADO;
+    const nitidez = limitarNitidez(movendo ? nitidezGirando : NITIDEZ_PARADO);
     if (renderer.getPixelRatio() !== nitidez) { definirNitidez(nitidez); pedirQuadro(1); }
 
     if (quadrosPedidos > 0) {
@@ -1773,6 +1784,7 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
   window.addEventListener("keydown", aoTecla);
   window.addEventListener("keyup", aoTecla);
   window.addEventListener("blur", aoPerderFoco);
+  document.addEventListener("visibilitychange", aoTrocarVisibilidade);
 
   // O aparelho pode derrubar o WebGL (voltar de segundo plano, pouca memória); o preventDefault deixa a cena voltar.
   const aoPerderContexto = (ev) => { ev.preventDefault(); aoFalhar?.(); };
@@ -1911,6 +1923,7 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     window.removeEventListener("keydown", aoTecla);
     window.removeEventListener("keyup", aoTecla);
     window.removeEventListener("blur", aoPerderFoco);
+    document.removeEventListener("visibilitychange", aoTrocarVisibilidade);
     canvas.removeEventListener("webglcontextlost", aoPerderContexto);
     canvas.removeEventListener("webglcontextrestored", aoRecuperarContexto);
     controles.dispose();

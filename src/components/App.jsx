@@ -1,8 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { sharePDFWhatsApp, generatePDF } from "../lib/pdf";
+import { sharePDFWhatsApp, generatePDF, getVendedorTelefone } from "../lib/pdf";
 import { supabase } from "../lib/supabase";
 import { usePasseio3D, estiloPasseio, CamadaPasseio, IconeAndar, IconeTelaCheia } from "./Passeio3D";
-import { LINHAS, ALTURAS, ALTURAS_PAREDE, TIPOS_FACE, LADOS_PAREDE, MAX_MODULOS, MAX_MODULOS_PAREDE, MAX_PAREDES_LADO, MAX_MODULOS_LADO, MAX_FILAS, MAX_CORREDORES_FILA, CORES_GONDOLA, CORES_ETIQUETA, medidasDe, nomeModuloParede, MPP_LINHAS, MPP_CORES, ajustarMPP, mppValido, MIN_NIVEIS_MPP, MAX_NIVEIS_MPP, MAX_MODULOS_MPP, MAX_FILAS_MPP, MAX_MODULOS_PAREDE_MPP, MAX_MODULOS_LADO_MPP, MPP_MONTAGENS, paredesMppValidas, medidasMPP } from "../lib/projetoMedidas";
+import { LINHAS, ALTURAS, ALTURAS_PAREDE, TIPOS_FACE, LADOS_PAREDE, MAX_MODULOS, MAX_MODULOS_PAREDE, MAX_PAREDES_LADO, MAX_MODULOS_LADO, MAX_FILAS, MAX_CORREDORES_FILA, CORES_GONDOLA, CORES_ETIQUETA, medidasDe, nomeModuloParede, MPP_LINHAS, MPP_CORES, ajustarMPP, mppValido, MIN_NIVEIS_MPP, MAX_NIVEIS_MPP, MAX_MODULOS_MPP, MAX_FILAS_MPP, MAX_MODULOS_PAREDE_MPP, MAX_MODULOS_LADO_MPP, MPP_MONTAGENS, paredesMppValidas, medidasMPP, medidaModuloMpp } from "../lib/projetoMedidas";
 
 // Chamadas às rotas /api protegidas (NF-e, NFS-e, conciliação): envia o token
 // da sessão do Supabase. Sem ele a rota responde 401.
@@ -14040,6 +14040,9 @@ function ProjetoPage({ user }) {
   const [linkCliente, setLinkCliente] = useState(null); // { url, copiado }
   const [gerandoLink, setGerandoLink] = useState(false);
   const [falhaLink, setFalhaLink] = useState(false);
+  // Links enviados: { carregando } | { erro } | { itens }; null = janela fechada.
+  const [listaLinks, setListaLinks] = useState(null);
+  const gerarLinkRef = useRef(null), copiarLinkRef = useRef(null), listaLinksRef = useRef(null), fecharListaRef = useRef(null), janelaRef = useRef(null);
   const [confirmarLimpar, setConfirmarLimpar] = useState(false);
   // Tablet em pé: com o painel ao lado, o 3D ficaria estreito demais. Celular deitado: pouca altura, cada linha conta.
   const [forma, setForma] = useState({ tabletEmPe: false, deitado: false });
@@ -14085,7 +14088,7 @@ function ProjetoPage({ user }) {
         aoMudarModo,
         aoInteragir: () => setMexeu(true),
         // O iPhone derruba e devolve o WebGL ao voltar de segundo plano: só avisa se ele não voltar logo.
-        aoFalhar: () => { timerFalha.current = setTimeout(() => setEstado("erro"), 2500); },
+        aoFalhar: () => { clearTimeout(timerFalha.current); timerFalha.current = setTimeout(() => setEstado("erro"), 2500); },
         aoVoltar: () => { clearTimeout(timerFalha.current); setEstado("ok"); },
       });
       vistaPendente.current = null; // a cena nova já abre na vista atual
@@ -14112,6 +14115,8 @@ function ProjetoPage({ user }) {
   }, [produto, mppTodos, montagem, modulos, pontas, linha, cor, etiqueta, altura, filas, tipos, alturaParede, paredes, cantos, tiposParede, vista]);
 
   const tentarDeNovo = () => { setEstado("carregando"); setTentativa(t => t + 1); };
+  // Trocar de subaba, de linha ou do "O que montar" desarma o "Recomeçar": a confirmação vale só para a tela em que foi pedida.
+  const desarmarLimpar = () => { clearTimeout(pedidoLimpar.current.timer); setConfirmarLimpar(false); };
   const limpar = () => {
     const pedido = pedidoLimpar.current;
     if (!confirmarLimpar) {
@@ -14155,6 +14160,7 @@ function ProjetoPage({ user }) {
   // Subabas: cada produto guarda a sua montagem, então trocar de uma para a outra não apaga nada.
   const trocarProduto = (v) => {
     if (v === produto) return;
+    desarmarLimpar();
     setProduto(v);
     const nova = (v === "mpp" ? mpp.montagem : montagem) === "centro" ? "ponta" : "geral";
     setVista(nova);
@@ -14164,11 +14170,11 @@ function ProjetoPage({ user }) {
   const mudarLinhaMpp = (fazer) => setMppTodos(t => ({ ...t, [t.linha]: ajustarMPP(t.linha, fazer(t[t.linha])) }));
   const mudarMpp = (k, v) => mudarLinhaMpp(m => ({ ...m, [k]: v }));
   // Cada linha guarda a sua montagem (os comprimentos são outros); o "O que montar" vai junto para a linha nova.
-  const trocarLinhaMpp = (l) => setMppTodos(t => {
+  const trocarLinhaMpp = (l) => { if (l !== mpp.linha) desarmarLimpar(); setMppTodos(t => {
     const montagemMpp = t[t.linha].montagem, alvo = t[l];
     const semParede = !Object.values(alvo.paredes).some(lista => lista.length);
     return { ...t, linha: l, [l]: { ...alvo, montagem: montagemMpp, paredes: montagemMpp !== "centro" && semParede ? projetoPadrao().mpp[l].paredes : alvo.paredes } };
-  });
+  }); };
   // O módulo novo repete o comprimento do último; tirar um módulo tira o último.
   const mudarModulosMpp = (n) => mudarLinhaMpp(m => ({ ...m, comprimentos: n > m.comprimentos.length ? [...m.comprimentos, m.comprimentos[m.comprimentos.length - 1]] : m.comprimentos.slice(0, n) }));
   const comprimentoDeTodos = (v) => mudarLinhaMpp(m => ({ ...m, comprimentos: m.comprimentos.map(() => v) }));
@@ -14185,6 +14191,7 @@ function ProjetoPage({ user }) {
   const mudarParedesMpp = (fazer) => mudarLinhaMpp(m => ({ ...m, paredes: fazer(m.paredes) }));
   const trocarMontagemMpp = (v) => {
     if (v === mpp.montagem) return;
+    desarmarLimpar();
     mudarLinhaMpp(m => ({ ...m, montagem: v, paredes: v !== "centro" && !Object.values(m.paredes).some(lista => lista.length) ? projetoPadrao().mpp[mpp.linha].paredes : m.paredes }));
     const nova = v === "centro" ? "ponta" : "geral";
     setVista(nova);
@@ -14207,6 +14214,7 @@ function ProjetoPage({ user }) {
   const trocarTodos = (lado, t) => { setTipos(ts => ts.map(m => ({ ...m, [lado]: t }))); motor.current?.verLado(lado); };
   const trocarMontagem = (v) => {
     if (v === montagem) return;
+    desarmarLimpar();
     setMontagem(v);
     if (v !== "centro" && !totalParede) setParedes(projetoPadrao().paredes);
     const nova = v === "centro" ? "ponta" : "geral";
@@ -14256,7 +14264,7 @@ function ProjetoPage({ user }) {
       const nModulos = mpp.comprimentos.length;
       // Com uma fila, a profundidade já vai na linha das medidas.
       const corMpp = mpp.linha === "preta" ? "" : ` · ${MPP_CORES[mpp.cor].toLowerCase()}`; // o preto não tem escolha de cor
-      const tamanhos = !medidasM.iguais ? `${linhaMpp.tamanho[1]} de ${medidasM.sequencia}${mpp.filas > 1 ? ` · profundidade ${mpp.profundidade} m` : ""}`
+      const tamanhos = !medidasM.iguais ? `${linhaMpp.tamanho[1]} de ${medidasM.sequenciaReal}${mpp.filas > 1 ? ` · profundidade ${mpp.profundidade} m` : ""}`
         : mpp.linha === "preta" ? `inicial de ${mpp.comprimentos[0]} × ${mpp.profundidade} m` : `longarina de ${mpp.comprimentos[0]} m`;
       const tituloCentro = `Mini porta palete · ${nModulos} ${nModulos === 1 ? "módulo" : "módulos"}${mpp.filas > 1 ? " por fila" : ""} · ${mpp.niveis} níveis`;
       const extrasCentro = medidasM.iguais
@@ -14274,7 +14282,8 @@ function ProjetoPage({ user }) {
       // Com parede: como na gôndola, os lados em linha própria e o espaço ocupado nas medidas.
       const nomeParedeMpp = `Mini porta palete de parede · ${totalParedeMpp} ${totalParedeMpp === 1 ? "módulo" : "módulos"}`;
       const ladosMpp = [["Esquerda", "esq"], ["Direita", "dir"], ["Fundo", "fundo"]].filter(([, l]) => mpp.paredes[l].length).map(([nome, l]) => `${nome} ${mpp.paredes[l].map(w => w.length).join(" + ")}`).join(" · ");
-      const tamanhoParede = `Parede com ${linhaMpp.tamanho[1]} de ${medidasM.tamanhosParede} m`;
+      // No preto o número é o da inicial; a continuação mede 4 cm a menos (está no comprimento de cada parede).
+      const tamanhoParede = `Parede com ${linhaMpp.tamanho[1]} de ${medidasM.tamanhosParede} m${mpp.linha === "preta" ? " (continuação 4 cm menor)" : ""}`;
       const textos = {
         titulo: comCentroMpp ? tituloCentro : `${nomeParedeMpp} · ${mpp.niveis} níveis`,
         extras: comCentroMpp
@@ -14302,7 +14311,7 @@ function ProjetoPage({ user }) {
       const soBandeja = new Set(emUso).size === 1 && emUso[0] === "bandeja";
       const textos = {
         titulo: comCentro ? nomeCentro : nomeParede,
-        extras: [...(comCentro && nomeFilas ? [nomeFilas] : []), ...(comCentro && algumaParede ? [nomeParede] : []), ...(algumaParede ? [ladosParede] : []), `Cor ${CORES_GONDOLA[cor].toLowerCase()} · porta-etiqueta ${CORES_ETIQUETA[etiqueta].toLowerCase()}${soBandeja ? "" : ` · com ${nomesDe(emUso)}`}`],
+        extras: [...(comCentro && nomeFilas ? [nomeFilas] : []), ...(comCentro && algumaParede ? [nomeParede] : []), ...(algumaParede ? [ladosParede] : []), `Cor ${CORES_GONDOLA[cor].toLowerCase()} · porta-etiqueta ${CORES_ETIQUETA[etiqueta].toLowerCase()}${soBandeja ? "" : ` nas bandejas · com ${nomesDe(emUso)}`}`],
         medidas: algumaParede
           ? `Espaço ocupado ${medidas.ocupado} · ${comCentro ? `Altura: centro ${medidas.altura} e parede ${medidas.alturaParede}` : `Altura ${medidas.alturaParede}`}`
           : `${medidas.comprimentoTotal ? `Comprimento total ${medidas.comprimentoTotal} · cada corredor ${medidas.comprimento}` : `Comprimento ${medidas.comprimento}`} · ${medidas.rotuloLargura} ${medidas.largura} · Altura ${medidas.altura}`,
@@ -14321,7 +14330,11 @@ function ProjetoPage({ user }) {
     try {
       const { nome, ...textos } = textosDoProjeto();
       const consultor = (user?.name || "").trim().split(/\s+/)[0];
-      const { data, error } = await supabase.rpc("projeto_link_criar", { p_dados: { config: { ...config, vista: vista || "ponta" }, textos, consultor } });
+      // WhatsApp de quem gerou (o mesmo número do cabeçalho do orçamento), para o botão "Falar com o consultor" da página.
+      const whatsapp = "55" + String(getVendedorTelefone(user) || "").replace(/\D/g, "");
+      // A linha vai com nome neutro: o código interno não aparece nem nas ferramentas do navegador do cliente.
+      const configLink = { ...config, linha: linha === "fit60" ? "reforcada" : "padrao", vista: vista || "ponta" };
+      const { data, error } = await supabase.rpc("projeto_link_criar", { p_dados: { config: configLink, textos, consultor, whatsapp } });
       if (error || !data) throw error || new Error("o banco não devolveu o link");
       setLinkCliente({ url: `${window.location.origin}/projeto/${data}`, copiado: false });
     } catch (e) {
@@ -14331,6 +14344,42 @@ function ProjetoPage({ user }) {
       setGerandoLink(false);
     }
   };
+  // Links enviados: quem gerou vê os seus (o admin vê todos), com a hora em que o cliente abriu.
+  // pedidoLista: se a janela foi fechada (ou reaberta) antes da resposta chegar, a resposta antiga é ignorada.
+  const pedidoLista = useRef(0);
+  const fecharListaLinks = () => { pedidoLista.current++; setListaLinks(null); };
+  const abrirListaLinks = async () => {
+    const meu = ++pedidoLista.current;
+    setListaLinks({ carregando: true });
+    const { data, error } = await supabase.rpc("projeto_links_listar", { p_limite: 40 });
+    if (meu !== pedidoLista.current) return;
+    if (error) { console.error("Links do Projeto:", error); setListaLinks({ erro: true }); return; }
+    setListaLinks({ itens: data || [] });
+  };
+  const copiarLinkDaLista = async (token) => {
+    const url = `${window.location.origin}/projeto/${token}`;
+    try { await navigator.clipboard.writeText(url); setListaLinks(l => l?.itens ? { ...l, copiado: token } : l); }
+    catch { setListaLinks(l => l?.itens ? { ...l, mostrar: token } : l); }
+  };
+  // Janelas do link: foco no primeiro botão, Esc fecha, Tab fica dentro e o foco volta ao botão que abriu.
+  const janelaAberta = linkCliente ? "link" : listaLinks ? "lista" : null;
+  useEffect(() => {
+    if (!janelaAberta) return;
+    const volta = janelaAberta === "link" ? gerarLinkRef.current : listaLinksRef.current;
+    (janelaAberta === "link" ? copiarLinkRef.current : fecharListaRef.current)?.focus();
+    const tecla = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (janelaAberta === "link") setLinkCliente(null); else fecharListaLinks(); return; }
+      if (e.key !== "Tab" || !janelaRef.current) return;
+      const focaveis = [...janelaRef.current.querySelectorAll("button, a[href]")].filter(el => !el.disabled);
+      if (!focaveis.length) return;
+      const primeiro = focaveis[0], ultimo = focaveis[focaveis.length - 1];
+      if (e.shiftKey && document.activeElement === primeiro) { e.preventDefault(); ultimo.focus(); }
+      else if (!e.shiftKey && document.activeElement === ultimo) { e.preventDefault(); primeiro.focus(); }
+      else if (!janelaRef.current.contains(document.activeElement)) { e.preventDefault(); primeiro.focus(); }
+    };
+    document.addEventListener("keydown", tecla, true);
+    return () => { document.removeEventListener("keydown", tecla, true); volta?.focus?.(); };
+  }, [janelaAberta]);
   const mensagemLink = (url) => `Olá! Preparei o seu projeto em 3D. Veja como vai ficar: ${url}`;
   const copiarLink = async () => {
     try { await navigator.clipboard.writeText(linkCliente.url); setLinkCliente(l => l && ({ ...l, copiado: true })); }
@@ -14425,7 +14474,9 @@ function ProjetoPage({ user }) {
   const itensMpp = [
     ...(comCentroMpp ? [["Comprimento" + (algumaParedeMpp ? " do centro" : ""), medidasM.comprimento], [doCentro(medidasM.rotuloLargura), medidasM.largura]] : [["Profundidade", `${mpp.profundidade} m`]]),
     ["Altura", medidasM.altura],
-    ...(comCentroMpp ? [[mpp.filas > 1 ? "Em cada fila" : doCentro("Módulos"), medidasM.modulos], [mpp.linha === "preta" ? (medidasM.iguais ? "Cada módulo" : "Módulos de") : (medidasM.iguais ? "Longarina" : "Longarinas de"), medidasM.sequencia]] : []),
+    ...(comCentroMpp ? [[mpp.filas > 1 ? "Em cada fila" : doCentro("Módulos"), medidasM.modulos], mpp.linha === "preta"
+      ? [medidasM.iguais ? (mpp.comprimentos.length > 1 ? "Inicial e continuação" : "Inicial") : "Módulos de", medidasM.sequenciaReal]
+      : [medidasM.iguais ? "Longarina" : "Longarinas de", medidasM.sequencia]] : []),
     ...(algumaParedeMpp ? Object.keys(LADOS_PAREDE).flatMap(l => medidasM.paredes[l].map((v, t) => [nomeDaParedeMpp(l, t), v])) : []),
     ...(mpp.linha === "preta" ? [] : [["Cor", MPP_CORES[mpp.cor]]]), ["Prateleiras no total", medidasM.prateleiras],
   ];
@@ -14442,7 +14493,7 @@ function ProjetoPage({ user }) {
       ))}
     </div>
   );
-  const botaoRecomecar = <button onClick={limpar} style={{ margin: "-8px 0 0", padding: "8px 0 8px 12px", border: 0, background: "transparent", color: confirmarLimpar ? COLORS.orange : COLORS.textMuted, fontSize: 12, fontWeight: confirmarLimpar ? 700 : 500, fontFamily: fonte, cursor: "pointer" }}>{confirmarLimpar ? `${toque ? "Toque" : "Clique"} de novo para limpar` : "Recomeçar"}</button>;
+  const botaoRecomecar = <button onClick={limpar} style={{ margin: tocavel ? "-12px 0 -4px" : "-8px 0 0", padding: tocavel ? "12px 0 12px 16px" : "8px 0 8px 12px", border: 0, background: "transparent", color: confirmarLimpar ? COLORS.orange : COLORS.textMuted, fontSize: 12, fontWeight: confirmarLimpar ? 700 : 500, fontFamily: fonte, cursor: "pointer" }}>{confirmarLimpar ? `${toque ? "Toque" : "Clique"} de novo para limpar` : "Recomeçar"}</button>;
   const comMetro = (lista) => Object.fromEntries((Array.isArray(lista) ? lista : Object.keys(lista)).map(k => [k, `${k} m`]));
   const linhaOpcoes = (titulo, lista, valor, aoEscolher, ao_lado) => (
     <div style={{ marginBottom: 12 }}>
@@ -14483,7 +14534,7 @@ function ProjetoPage({ user }) {
           <span style={rotulo}>O que montar</span>
           {botaoRecomecar}
         </div>
-        <div style={caixaOpcoes}>
+        <div role="group" aria-label="O que montar" style={caixaOpcoes}>
           {[["centro", "Só centro"], ["parede", "Só parede"], ["ambos", "Ambos"]].map(([k, n]) => <button key={k} aria-pressed={mpp.montagem === k} onClick={() => trocarMontagemMpp(k)} style={opcao(mpp.montagem === k)}>{n}</button>)}
         </div>
       </div>
@@ -14500,6 +14551,7 @@ function ProjetoPage({ user }) {
           {/* Logo depois das medidas, à vista sem rolar. Mesmo comprimento para todos; com tamanhos diferentes, nenhum fica marcado.
               Na linha cinza o comprimento é o da longarina (1,20 ou 1,80). */}
           {linhaOpcoes("Comprimento de todos os módulos", comMetro(linhaMpp.comprimentos), medidasM.iguais ? mpp.comprimentos[0] : null, comprimentoDeTodos)}
+          {mpp.linha === "preta" && <p style={{ margin: "-6px 0 12px", color: COLORS.textMuted, fontSize: 12 }}>É a medida da inicial. Cada continuação mede 4 cm a menos (1,50 m vira 1,46 m).</p>}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 8 }}>
             {mpp.montagem === "centro" && niveisMpp}
             {contador("Módulos", mpp.comprimentos.length, 1, MAX_MODULOS_MPP, mudarModulosMpp, "um módulo")}
@@ -14512,7 +14564,7 @@ function ProjetoPage({ user }) {
               <div style={{ display: "grid", gap: 6, padding: "2px 8px 10px" }}>
                 {mpp.comprimentos.map((c, i) => (
                   <div key={i} style={{ display: "grid", gridTemplateColumns: "92px 1fr", gap: 6, alignItems: "center" }}>
-                    <span style={{ color: COLORS.text, fontSize: 12.5 }}><b style={{ color: COLORS.orange, fontVariantNumeric: "tabular-nums" }}>{i + 1}</b> {i === 0 ? "inicial" : "continuação"}</span>
+                    <span style={{ color: COLORS.text, fontSize: 12.5 }}><b style={{ color: COLORS.orange, fontVariantNumeric: "tabular-nums" }}>{i + 1}</b> {i === 0 ? "inicial" : "continuação"}{mpp.linha === "preta" && i > 0 && <span style={{ display: "block", color: COLORS.textMuted, fontSize: 11 }}>mede {medidaModuloMpp("preta", c, i).toFixed(2).replace(".", ",")} m</span>}</span>
                     {seletorComprimento(c, v => comprimentoDoModulo(i, v), `Módulo ${i + 1}`)}
                   </div>
                 ))}
@@ -14544,7 +14596,7 @@ function ProjetoPage({ user }) {
                   );
                 })}
                 {mpp.paredes[l].length > 0 && mpp.paredes[l].length < MAX_PAREDES_LADO && somaLadoMpp(l) < MAX_MODULOS_LADO_MPP && (
-                  <button onClick={() => maisParedeMpp(l)} style={{ padding: tocavel ? "8px 0" : "3px 0", border: 0, background: "transparent", color: COLORS.orange, fontSize: 12.5, fontWeight: 600, fontFamily: fonte, cursor: "pointer" }}>+ Mais uma {LADOS_PAREDE[l].toLowerCase()}</button>
+                  <button onClick={() => maisParedeMpp(l)} style={{ minHeight: tocavel ? 44 : undefined, padding: tocavel ? "8px 12px 8px 0" : "3px 0", border: 0, background: "transparent", color: COLORS.orange, fontSize: 12.5, fontWeight: 600, fontFamily: fonte, cursor: "pointer" }}>+ Mais uma {LADOS_PAREDE[l].toLowerCase()}</button>
                 )}
               </div>
             ))}
@@ -14595,7 +14647,7 @@ function ProjetoPage({ user }) {
           <div ref={caixa3dRef} style={andando ? estiloPasseio(COLORS.bg)
             : { position: "relative", ...(cheia ? { flex: 1, minHeight: 0 } : { height: umaColuna ? altura3D : `calc(${alturaColunas} - 58px)` }), borderRadius: 14, overflow: "hidden", background: "#000", border: `1px solid ${COLORS.border}` }}>
             {/* key: "Tentar de novo" precisa de canvas novo; o contexto WebGL do antigo já foi derrubado. */}
-            <canvas key={tentativa} ref={canvasRef} role="img" aria-label={produto === "mpp" ? `Projeto em 3D: mini porta palete${mpp.linha === "preta" ? "" : ` ${MPP_CORES[mpp.cor].toLowerCase()}`}${comCentroMpp ? `, ${mpp.filas} ${mpp.filas === 1 ? "fila" : "filas"} com ${medidasM.modulos.toLowerCase()} de ${mpp.niveis} níveis, ${linhaMpp.pesos[mpp.peso]} por nível, comprimento ${medidasM.comprimento}, ${medidasM.rotuloLargura.toLowerCase()} ${medidasM.largura}, altura ${medidasM.altura}` : ` de parede, ${mpp.niveis} níveis, ${linhaMpp.pesos[mpp.peso]} por nível, altura ${medidasM.altura}`}${algumaParedeMpp ? `; parede esquerda ${somaLadoMpp("esq")}, direita ${somaLadoMpp("dir")} e fundo ${somaLadoMpp("fundo")} módulos, espaço ocupado ${medidasM.ocupado}` : ""}` : `Projeto em 3D: ${comCentro ? `${filas.length} ${filas.length === 1 ? "fila" : "filas"} com ${medidas.corredores} ${medidas.corredores === 1 ? "corredor" : "corredores"} de ${modulos} módulos e ${pontas} pontas, comprimento ${medidas.comprimentoTotal || medidas.comprimento}, largura ${medidas.largura}, altura ${medidas.altura}` : "sem gôndola de centro"}${algumaParede ? `; parede esquerda ${paredes.esq.join(" e ") || 0}, direita ${paredes.dir.join(" e ") || 0} e fundo ${paredes.fundo.join(" e ") || 0} módulos, altura ${medidas.alturaParede}` : ""}; com ${nomesDe(emUso)}; cor ${CORES_GONDOLA[cor].toLowerCase()} e porta-etiqueta ${CORES_ETIQUETA[etiqueta].toLowerCase()}`} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block", outline: "none" }} />
+            <canvas key={tentativa} ref={canvasRef} role="img" aria-label={produto === "mpp" ? `Projeto em 3D: mini porta palete${mpp.linha === "preta" ? "" : ` ${MPP_CORES[mpp.cor].toLowerCase()}`}${comCentroMpp ? `, ${mpp.filas} ${mpp.filas === 1 ? "fila" : "filas"} com ${medidasM.modulos.toLowerCase()} de ${mpp.niveis} níveis, ${linhaMpp.pesos[mpp.peso]} por nível, comprimento ${medidasM.comprimento}, ${medidasM.rotuloLargura.toLowerCase()} ${medidasM.largura}, altura ${medidasM.altura}` : ` de parede, ${mpp.niveis} níveis, ${linhaMpp.pesos[mpp.peso]} por nível, altura ${medidasM.altura}`}${algumaParedeMpp ? `; parede esquerda ${somaLadoMpp("esq")}, direita ${somaLadoMpp("dir")} e fundo ${somaLadoMpp("fundo")} módulos, espaço ocupado ${medidasM.ocupado}` : ""}` : `Projeto em 3D: ${comCentro ? `${filas.length} ${filas.length === 1 ? "fila" : "filas"} com ${medidas.corredores} ${medidas.corredores === 1 ? "corredor" : "corredores"} de ${modulos} ${modulos === 1 ? "módulo" : "módulos"} e ${pontas === 0 ? "sem pontas" : pontas === 1 ? "1 ponta" : "2 pontas"}, comprimento ${medidas.comprimentoTotal || medidas.comprimento}, largura ${medidas.largura}, altura ${medidas.altura}` : "sem gôndola de centro"}${algumaParede ? `; parede esquerda ${paredes.esq.join(" e ") || 0}, direita ${paredes.dir.join(" e ") || 0} e fundo ${paredes.fundo.join(" e ") || 0} módulos, altura ${medidas.alturaParede}` : ""}; com ${nomesDe(emUso)}; cor ${CORES_GONDOLA[cor].toLowerCase()} e porta-etiqueta ${CORES_ETIQUETA[etiqueta].toLowerCase()}${new Set(emUso).size === 1 && emUso[0] === "bandeja" ? "" : " nas bandejas"}`} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block", outline: "none" }} />
             <div ref={rotulosRef} aria-hidden="true" style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: "none" }} />
             {estado === "carregando" && <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: COLORS.textMuted, fontSize: 13, fontFamily: fonte }}>Carregando o 3D…</div>}
             {estado === "erro" && (
@@ -14621,7 +14673,7 @@ function ProjetoPage({ user }) {
             <CamadaPasseio andando={andando} toque={toque} motor={motor} focoAoSair={andarRef} />
           </div>
           <div role="group" aria-label="Ver de" style={{ ...caixaOpcoes, gridAutoColumns: "auto", marginTop: 8, background: COLORS.surface }}>
-            {PROJETO_VISTAS.map(v => <button key={v.key} aria-pressed={vista === v.key} onClick={() => trocarVista(v.key)} style={{ ...opcao(vista === v.key), height: 38, fontSize: isMobile ? 12.5 : 13 }}>{v.nome}</button>)}
+            {PROJETO_VISTAS.map(v => <button key={v.key} aria-pressed={vista === v.key} onClick={() => trocarVista(v.key)} style={{ ...opcao(vista === v.key), height: tocavel ? 42 : 38, fontSize: isMobile ? 12.5 : 13 }}>{v.nome}</button>)}
           </div>
         </div>
 
@@ -14635,20 +14687,20 @@ function ProjetoPage({ user }) {
                     <span style={rotulo}>O que montar</span>
                     {botaoRecomecar}
                   </div>
-                  <div style={caixaOpcoes}>
+                  <div role="group" aria-label="O que montar" style={caixaOpcoes}>
                     {[["centro", "Só centro"], ["parede", "Só parede"], ["ambos", "Ambos"]].map(([k, n]) => <button key={k} aria-pressed={montagem === k} onClick={() => trocarMontagem(k)} style={opcao(montagem === k)}>{n}</button>)}
                   </div>
                 </div>
                 <div style={{ marginBottom: 12 }}>
                   <span style={rotulo}>Linha</span>
-                  <div style={caixaOpcoes}>
+                  <div role="group" aria-label="Linha" style={caixaOpcoes}>
                     {["fit40", "fit60"].map(k => <button key={k} aria-pressed={linha === k} onClick={() => setLinha(k)} style={opcao(linha === k)}>{nomeLinha(k)}</button>)}
                   </div>
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
                   <div>
                     <span style={rotulo}>Cor da gôndola</span>
-                    <div style={caixaOpcoes}>
+                    <div role="group" aria-label="Cor da gôndola" style={caixaOpcoes}>
                       {Object.entries(CORES_GONDOLA).map(([k, n]) => <button key={k} aria-pressed={cor === k} onClick={() => setCor(k)} style={opcao(cor === k)}>{n}</button>)}
                     </div>
                   </div>
@@ -14696,13 +14748,13 @@ function ProjetoPage({ user }) {
                     </div>
                     <div style={{ marginBottom: 12 }}>
                       <span style={rotulo}>Pontas</span>
-                      <div style={caixaOpcoes}>
+                      <div role="group" aria-label="Pontas" style={caixaOpcoes}>
                         {[0, 1, 2].map(n => <button key={n} aria-pressed={pontas === n} onClick={() => setPontas(n)} style={opcao(pontas === n)}>{n}</button>)}
                       </div>
                     </div>
                     <div style={{ marginBottom: 12 }}>
                       <span style={rotulo}>Altura</span>
-                      <div style={caixaOpcoes}>
+                      <div role="group" aria-label="Altura do centro" style={caixaOpcoes}>
                         {Object.keys(ALTURAS).map(k => <button key={k} aria-pressed={altura === k} onClick={() => setAltura(k)} style={opcao(altura === k)}>{k} m</button>)}
                       </div>
                     </div>
@@ -14758,7 +14810,7 @@ function ProjetoPage({ user }) {
                             );
                           })}
                           {paredes[l].length > 0 && paredes[l].length < MAX_PAREDES_LADO && somaLado(l) < MAX_MODULOS_LADO && (
-                            <button onClick={() => maisParede(l)} style={{ padding: tocavel ? "8px 0" : "3px 0", border: 0, background: "transparent", color: COLORS.orange, fontSize: 12.5, fontWeight: 600, fontFamily: fonte, cursor: "pointer" }}>+ Mais uma {LADOS_PAREDE[l].toLowerCase()}</button>
+                            <button onClick={() => maisParede(l)} style={{ minHeight: tocavel ? 44 : undefined, padding: tocavel ? "8px 12px 8px 0" : "3px 0", border: 0, background: "transparent", color: COLORS.orange, fontSize: 12.5, fontWeight: 600, fontFamily: fonte, cursor: "pointer" }}>+ Mais uma {LADOS_PAREDE[l].toLowerCase()}</button>
                           )}
                         </div>
                       ))}
@@ -14827,26 +14879,64 @@ function ProjetoPage({ user }) {
               <span style={{ color: COLORS.textMuted, fontSize: 11.5 }}>Espaço ocupado</span>
               <span style={{ color: COLORS.white, fontSize: 15, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{produto === "mpp" ? medidasM.resumo : medidas.resumo}</span>
             </div>
-            <button onClick={gerarLink} disabled={gerandoLink} style={{ flex: "1 1 0", height: 44, padding: "0 14px", border: `1px solid ${COLORS.orange}`, borderRadius: 10, background: "transparent", color: COLORS.orange, fontSize: 14, fontWeight: 700, fontFamily: fonte, cursor: gerandoLink ? "default" : "pointer" }}>{gerandoLink ? "Gerando…" : "Gerar link"}</button>
+            <button ref={gerarLinkRef} onClick={gerarLink} disabled={gerandoLink} style={{ flex: "1 1 0", height: 44, padding: "0 14px", border: `1px solid ${COLORS.orange}`, borderRadius: 10, background: "transparent", color: COLORS.orange, fontSize: 14, fontWeight: 700, fontFamily: fonte, cursor: gerandoLink ? "default" : "pointer" }}>{gerandoLink ? "Gerando…" : "Gerar link"}</button>
             <button onClick={baixarImagem} disabled={estado !== "ok" || gerando} style={{ flex: "1 1 0", height: 44, padding: "0 16px", border: 0, borderRadius: 10, background: COLORS.orange, color: "#000", fontSize: 14, fontWeight: 700, fontFamily: fonte, cursor: estado === "ok" && !gerando ? "pointer" : "default", opacity: estado === "ok" ? 1 : 0.45 }}>{gerando ? "Gerando…" : toque ? "Enviar imagem" : "Baixar imagem"}</button>
             {falhaImagem && <p style={{ flexBasis: "100%", margin: 0, color: COLORS.danger, fontSize: 12 }}>Não consegui gerar a imagem. Tente de novo.</p>}
-            {falhaLink && <p style={{ flexBasis: "100%", margin: 0, color: COLORS.danger, fontSize: 12 }}>Não consegui gerar o link. Confira a internet e tente de novo.</p>}
+            {falhaLink && <p style={{ flexBasis: "100%", margin: 0, color: COLORS.danger, fontSize: 12 }}>Não consegui gerar o link. Tente de novo; se continuar, saia e entre de novo no sistema.</p>}
+            <button ref={listaLinksRef} onClick={abrirListaLinks} style={{ flexBasis: "100%", minHeight: tocavel ? 40 : 28, margin: "-2px 0 -4px", padding: 0, border: 0, background: "transparent", color: COLORS.textMuted, fontSize: 12.5, fontWeight: 600, fontFamily: fonte, textDecoration: "underline", textUnderlineOffset: 3, cursor: "pointer" }}>Links enviados: ver se o cliente abriu</button>
           </div>
         </div>
       </div>
       {linkCliente && (
-        <div role="dialog" aria-modal="true" aria-label="Link para o cliente" onClick={e => { if (e.target === e.currentTarget) setLinkCliente(null); }} style={{ position: "fixed", inset: 0, zIndex: 3000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16, background: "rgba(0,0,0,.66)" }}>
-          <div style={{ width: "100%", maxWidth: 440, background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 16, padding: 20, fontFamily: fonte }}>
+        // Tocar fora não fecha: o link já foi criado e se perderia antes de copiar. Fecha no botão ou no Esc.
+        <div role="dialog" aria-modal="true" aria-label="Link para o cliente" style={{ position: "fixed", inset: 0, zIndex: 3000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16, background: "rgba(0,0,0,.66)" }}>
+          <div ref={janelaRef} style={{ width: "100%", maxWidth: 440, background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 16, padding: 20, fontFamily: fonte }}>
             <div style={{ color: COLORS.white, fontSize: 17, fontWeight: 700, marginBottom: 6 }}>Link pronto para o cliente</div>
             <p style={{ margin: "0 0 12px", color: COLORS.textMuted, fontSize: 13, lineHeight: 1.5 }}>Abre uma vez só. Não abra você mesmo: o cliente receberia o link já usado. Se ele quiser ver de novo, é só gerar outro link.</p>
             <div id="projeto-link-url" style={{ padding: "10px 12px", borderRadius: 10, background: COLORS.bg, border: `1px solid ${COLORS.border}`, color: COLORS.text, fontSize: 12.5, wordBreak: "break-all", userSelect: "all", marginBottom: 14 }}>{linkCliente.url}</div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              <button onClick={copiarLink} style={{ height: 44, border: `1px solid ${COLORS.orange}`, borderRadius: 10, background: "transparent", color: COLORS.orange, fontSize: 14, fontWeight: 700, fontFamily: fonte, cursor: "pointer" }}>{linkCliente.copiado === true ? "Copiado" : "Copiar link"}</button>
+              <button ref={copiarLinkRef} onClick={copiarLink} style={{ height: 44, border: `1px solid ${COLORS.orange}`, borderRadius: 10, background: "transparent", color: COLORS.orange, fontSize: 14, fontWeight: 700, fontFamily: fonte, cursor: "pointer" }}>{linkCliente.copiado === true ? "Copiado" : "Copiar link"}</button>
               <button onClick={enviarLink} style={{ height: 44, border: 0, borderRadius: 10, background: COLORS.orange, color: "#000", fontSize: 14, fontWeight: 700, fontFamily: fonte, cursor: "pointer" }}>Enviar no WhatsApp</button>
             </div>
             {linkCliente.copiado === "manual" && <p style={{ margin: "8px 0 0", color: COLORS.textMuted, fontSize: 12.5 }}>Este aparelho não deixou copiar sozinho. O link está selecionado acima: é só copiar.</p>}
             {linkCliente.whatsManual && <a href={linkWhats(linkCliente.url)} target="_blank" rel="noopener" style={{ display: "block", marginTop: 8, color: COLORS.orange, fontSize: 13.5, fontWeight: 700, textAlign: "center" }}>Toque aqui para abrir o WhatsApp</a>}
             <button onClick={() => setLinkCliente(null)} style={{ width: "100%", marginTop: 8, height: 40, border: 0, borderRadius: 10, background: "transparent", color: COLORS.textMuted, fontSize: 13, fontFamily: fonte, cursor: "pointer" }}>Fechar</button>
+          </div>
+        </div>
+      )}
+      {listaLinks && (
+        <div role="dialog" aria-modal="true" aria-label="Links enviados" style={{ position: "fixed", inset: 0, zIndex: 3000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16, background: "rgba(0,0,0,.66)" }}>
+          <div ref={janelaRef} style={{ width: "100%", maxWidth: 520, maxHeight: "min(640px, calc(100dvh - 32px))", display: "flex", flexDirection: "column", background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 16, fontFamily: fonte }}>
+            <div style={{ padding: "18px 20px 10px" }}>
+              <div style={{ color: COLORS.white, fontSize: 17, fontWeight: 700, marginBottom: 4 }}>Links enviados</div>
+              <p style={{ margin: 0, color: COLORS.textMuted, fontSize: 12.5, lineHeight: 1.5 }}>{user?.role === "admin" ? "Os links de todos os consultores" : "Os seus links"}, do mais novo ao mais antigo. Um link ainda não aberto pode ser copiado e mandado de novo.</p>
+            </div>
+            <div style={{ minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "4px 20px 8px" }}>
+              {listaLinks.carregando && <p style={{ color: COLORS.textMuted, fontSize: 13 }}>Carregando…</p>}
+              {listaLinks.erro && <p style={{ color: COLORS.danger, fontSize: 13 }}>Não consegui carregar os links. Tente de novo daqui a pouco.</p>}
+              {listaLinks.itens && !listaLinks.itens.length && <p style={{ color: COLORS.textMuted, fontSize: 13 }}>Nenhum link gerado ainda.</p>}
+              {listaLinks.itens?.map(l => {
+                const quando = (d) => new Date(d).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+                const segundos = l.aberto_em ? (new Date(l.aberto_em) - new Date(l.criado_em)) / 1000 : null;
+                return (
+                  <div key={l.token} style={{ padding: "10px 0", borderTop: `1px solid ${COLORS.border}` }}>
+                    <div style={{ color: COLORS.text, fontSize: 13, fontWeight: 600, lineHeight: 1.4 }}>{l.titulo || "Projeto"}</div>
+                    <div style={{ color: COLORS.textMuted, fontSize: 12, marginTop: 2 }}>Gerado em {quando(l.criado_em)}{user?.role === "admin" && l.consultor ? ` por ${l.consultor}` : ""}</div>
+                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 6 }}>
+                      {l.aberto_em
+                        ? <span style={{ color: "#34D399", fontSize: 12.5, fontWeight: 700 }}>Aberto em {quando(l.aberto_em)}</span>
+                        : <span style={{ color: COLORS.textMuted, fontSize: 12.5, fontWeight: 700 }}>Ainda não aberto</span>}
+                      {!l.aberto_em && <button onClick={() => copiarLinkDaLista(l.token)} style={{ height: tocavel ? 38 : 30, padding: "0 12px", border: `1px solid ${COLORS.orange}`, borderRadius: 8, background: "transparent", color: COLORS.orange, fontSize: 12.5, fontWeight: 700, fontFamily: fonte, cursor: "pointer" }}>{listaLinks.copiado === l.token ? "Copiado" : "Copiar link"}</button>}
+                    </div>
+                    {segundos !== null && segundos < 60 && <p style={{ margin: "4px 0 0", color: COLORS.orange, fontSize: 12, lineHeight: 1.45 }}>Aberto menos de 1 minuto depois de gerado. Se foi você quem abriu, o cliente vai ver o link como já usado: gere outro e mande de novo.</p>}
+                    {listaLinks.mostrar === l.token && <div style={{ marginTop: 6, padding: "8px 10px", borderRadius: 8, background: COLORS.bg, color: COLORS.text, fontSize: 12, wordBreak: "break-all", userSelect: "all" }}>{`${window.location.origin}/projeto/${l.token}`}</div>}
+                  </div>
+                );
+              })}
+            </div>
+            <div style={{ padding: "8px 20px 16px", borderTop: `1px solid ${COLORS.border}` }}>
+              <button ref={fecharListaRef} onClick={fecharListaLinks} style={{ width: "100%", height: 42, border: 0, borderRadius: 10, background: "rgba(255,255,255,.07)", color: COLORS.text, fontSize: 13.5, fontWeight: 600, fontFamily: fonte, cursor: "pointer" }}>Fechar</button>
+            </div>
           </div>
         </div>
       )}

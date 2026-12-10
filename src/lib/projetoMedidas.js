@@ -55,7 +55,12 @@ export const avancoFace = (linha) => FACE_Z + LINHAS[linha].profBase + 0.015;
 // Vistas da entrada olhando o fundo: a fila 1 fica à esquerda (+Z), todas começam do lado da entrada e cada corredor seguinte
 // fica atrás do anterior, na direção do fundo, com o espaço de um corredor entre eles. A fila mais comprida fica centralizada:
 // o centro inteiro cabe no salão do 3D.
-const pontasDe = ({ pontas, linha }) => ({ atras: pontas >= 2 ? avancoFace(linha) : 0, frente: pontas >= 1 ? avancoFace(linha) : 0 });
+// pontaPelaMedida: usa a medida da ponta que vai no texto (0,40 e 0,78) em vez do desenho, para o "Espaço ocupado"
+// bater com o comprimento do centro (correção de 9-dez-2026). O 3D continua chamando sem ela.
+const pontasDe = ({ pontas, linha, pontaPelaMedida }) => {
+  const p = pontaPelaMedida ? LINHAS[linha].medidaPonta : avancoFace(linha);
+  return { atras: pontas >= 2 ? p : 0, frente: pontas >= 1 ? p : 0 };
+};
 const passoCorredor = (cfg) => { const { atras, frente } = pontasDe(cfg); return atras + comprimentoFileira(cfg.modulos) + frente + LARGURA_CORREDOR; };
 export const comprimentoDoCentro = (cfg) => Math.max(...cfg.filas) * passoCorredor(cfg) - LARGURA_CORREDOR; // como no desenho
 // x0 = onde começam os módulos do corredor (a ponta de trás fica antes dele).
@@ -141,7 +146,10 @@ export function medidasDe(cfg) {
   const comprimentoCorredor = comprimentoFileira(modulos) + pontas * LINHAS[linha].medidaPonta;
   const comprimentoCentro = emSequencia * comprimentoCorredor + (emSequencia - 1) * LARGURA_CORREDOR;
   const larguraCentro = filas.length * larguraFileira(linha) + (filas.length - 1) * LARGURA_CORREDOR;
-  const ocupado = `≈ ${fmt(l.xMax - l.xMin)} × ${fmt(l.zMax - l.zMin)} m`;
+  // Espaço ocupado com a ponta pela medida do texto: assim nunca fica menor que o comprimento do centro (o desenho da
+  // ponta Reforçada é menor que os 0,78 m decididos pelo Ale). Só o eixo do comprimento muda; a largura é a mesma.
+  const lm = montagem === "parede" || !pontas ? l : layoutDe({ ...cfg, pontaPelaMedida: true });
+  const ocupado = `≈ ${fmt(lm.xMax - lm.xMin)} × ${fmt(lm.zMax - lm.zMin)} m`;
   return {
     comprimento: `≈ ${fmt(comprimentoCorredor)} m`, // de um corredor
     comprimentoTotal: emSequencia > 1 ? `≈ ${fmt(comprimentoCentro)} m` : "", // da fila mais comprida
@@ -208,6 +216,8 @@ const PAREDES_VAZIAS = { esq: [], dir: [], fundo: [] };
 // paredes = por lado, a lista das paredes; cada parede é a lista dos comprimentos dos módulos dela, da inicial às continuações.
 // Ex.: { esq: [["1,50", "1,50"], ["2,00"]], dir: [], fundo: [["1,50", "1,50", "1,50"]] }. Montagem salva antes das paredes = só centro.
 export const paredesMppDe = (m) => (m.montagem === "parede" || m.montagem === "ambos") && m.paredes ? m.paredes : PAREDES_VAZIAS;
+// Quanto mede um módulo montado: a inicial leva os dois montantes, a continuação aproveita o montante da anterior.
+export const medidaModuloMpp = (linha, c, i) => { const L = MPP_LINHAS[linha]; return L.vao(c) + L.montante * (i === 0 ? 2 : 1); };
 const comprimentoMpp = (L, comprimentos) => comprimentos.reduce((soma, c) => soma + L.vao(c) + L.montante, L.montante);
 // Onde cada parede começa, medido do começo do lado, e quanto ela mede.
 export function trechosMpp(linha, lista) {
@@ -315,6 +325,11 @@ export function medidasMPP(m) {
     // Tamanho de cada módulo: "1,50 m" ou "2,00 + 1,50 + 1,00 m" (na linha preta, medida de tabela; na cinza, a longarina)
     iguais,
     sequencia: iguais ? `${m.comprimentos[0]} m` : `${m.comprimentos.join(" + ")} m`,
+    // Medida de verdade de cada módulo. No preto a continuação mede 4 cm a menos que a de tabela (correção de 9-dez-2026);
+    // no cinza o número mostrado é a longarina, então fica igual à sequência.
+    sequenciaReal: m.linha !== "preta" ? (iguais ? `${m.comprimentos[0]} m` : `${m.comprimentos.join(" + ")} m`)
+      : iguais ? (continuacoes ? `${m.comprimentos[0]} e ${fmt(medidaModuloMpp(m.linha, m.comprimentos[0], 1))} m` : `${m.comprimentos[0]} m`)
+      : `${m.comprimentos.map((c, i) => fmt(medidaModuloMpp(m.linha, c, i))).join(" + ")} m`,
     prateleiras: ((l.centro ? modulos * m.filas : 0) + daParede.length) * m.niveis,
     resumo: daParede.length ? ocupado : `≈ ${fmt(l.comprimento)} × ${fmt(l.largura)} m`,
     espaco: `${fmt(LARGURA_CORREDOR)} m`,

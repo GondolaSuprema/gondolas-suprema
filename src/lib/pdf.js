@@ -16,7 +16,7 @@ const TELEFONES_VENDEDORES = {
   ADELMO:  "(48) 99658-4185",
 };
 
-function getVendedorTelefone(user) {
+export function getVendedorTelefone(user) {
   if (!user) return COMPANY.telefone;
   var nome = (user.name || user.email || "").toUpperCase();
   for (var key in TELEFONES_VENDEDORES) {

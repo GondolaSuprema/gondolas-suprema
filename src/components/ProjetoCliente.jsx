@@ -20,6 +20,22 @@ const VISTAS = [["geral", "Geral"], ["ponta", "Quina"], ["frente", "Frente"], ["
 const TOKEN_OK = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const semMovimento = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 const texto = (v) => (typeof v === "string" ? v : "");
+// WhatsApp da Gôndolas Suprema: só para link antigo, gerado antes de o link guardar o número de quem gerou.
+const WHATS_SUPREMA = "5548988741847";
+const whatsDe = (dados) => (typeof dados?.whatsapp === "string" && /^55\d{10,11}$/.test(dados.whatsapp) ? dados.whatsapp : WHATS_SUPREMA);
+const linkWhats = (numero, mensagem) => `https://wa.me/${numero}?text=${encodeURIComponent(mensagem)}`;
+// A linha vem com nome neutro (desde 9-dez-2026); o 3D usa o código interno. Link antigo já vem com o código.
+const LINHA_DO_LINK = { padrao: "fit40", reforcada: "fit60", fit40: "fit40", fit60: "fit60" };
+const configDoLink = (c) => ({ ...c, linha: LINHA_DO_LINK[c.linha] || "fit40", vista: c.vista || "ponta" });
+
+function BotaoWhats({ numero, mensagem, children }) {
+  return (
+    <a href={linkWhats(numero, mensagem)} target="_blank" rel="noopener noreferrer" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 10, height: 48, padding: "0 20px", borderRadius: 12, background: "#1f9d55", color: "#fff", fontSize: 15, fontWeight: 700, fontFamily: FONTE, textDecoration: "none", WebkitTapHighlightColor: "transparent" }}>
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.3-.4.8-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3Z"/></svg>
+      {children}
+    </a>
+  );
+}
 
 // Chave desta aba para este link, gravada ANTES de chamar o banco. Sem sessionStorage: null (sem segunda chance).
 function chaveDaAba(token) {
@@ -60,7 +76,11 @@ export default function ProjetoCliente({ token }) {
         try { sessionStorage.setItem(chave, JSON.stringify(data.dados)); } catch {}
         setDados(data.dados);
         setSituacao("ok");
-      } else setSituacao(data?.usado ? "usado" : "nao-existe");
+      } else {
+        // Link já aberto: o banco devolve só o WhatsApp de quem gerou, para o pedido de link novo ir ao consultor certo.
+        if (data?.usado) setDados({ whatsapp: data.whatsapp });
+        setSituacao(data?.usado ? "usado" : "nao-existe");
+      }
     }, () => setSituacao("falha"));
   }, [token, tentativa]);
 
@@ -78,6 +98,11 @@ export default function ProjetoCliente({ token }) {
         <img src="/logo-suprema.png" alt="Gôndolas Suprema" style={{ width: 120, height: "auto", margin: "0 auto 14px", display: "block" }} />
         <h1 style={{ fontFamily: FONTE_TITULO, color: AZUL, fontSize: 26, lineHeight: 1.2, margin: "0 0 10px" }}>{a.titulo}</h1>
         <p style={{ color: APAGADO, fontSize: 15, lineHeight: 1.55, margin: 0 }}>{a.texto}</p>
+        {situacao === "usado" && (
+          <div style={{ marginTop: 20 }}>
+            <BotaoWhats numero={whatsDe(dados)} mensagem="Olá! Tentei abrir o link do meu projeto em 3D, mas ele já tinha sido aberto. Pode me mandar um novo?">Pedir um novo link</BotaoWhats>
+          </div>
+        )}
         {situacao === "falha" && (
           <button onClick={() => setTentativa(t => t + 1)} style={{ marginTop: 20, height: 46, padding: "0 22px", border: 0, borderRadius: 12, background: AZUL, color: "#fff", fontSize: 15, fontWeight: 700, fontFamily: FONTE, cursor: "pointer" }}>Tentar de novo</button>
         )}
@@ -90,6 +115,7 @@ function Projeto({ dados }) {
   const canvasRef = useRef(null);
   const motor = useRef(null);
   const [estado3d, setEstado3d] = useState("carregando"); // carregando | ok | erro
+  const [tentativa3d, setTentativa3d] = useState(0); // "Tentar de novo": canvas novo, porque o contexto do antigo já caiu
   const [vista, setVista] = useState(dados.config.vista || "ponta");
   const [mexeu, setMexeu] = useState(false);
   // Já nasce com a largura certa: o Projeto só aparece no navegador (depois do banco), nunca no servidor.
@@ -124,17 +150,17 @@ function Projeto({ dados }) {
         camadaRotulos: null,
         compacto: toque || window.innerWidth < 720,
         semMovimento: semMovimento(),
-        config: { ...dados.config, vista: dados.config.vista || "ponta" },
+        config: configDoLink(dados.config),
         aoMudarVista: setVista,
         aoMudarModo,
         aoInteragir: () => setMexeu(true),
-        aoFalhar: () => { timer = setTimeout(() => setEstado3d("erro"), 2500); },
+        aoFalhar: () => { clearTimeout(timer); timer = setTimeout(() => setEstado3d("erro"), 2500); },
         aoVoltar: () => { clearTimeout(timer); setEstado3d("ok"); },
       });
       setEstado3d("ok");
     }).catch((e) => { console.error("Projeto do cliente:", e); if (vivo) setEstado3d("erro"); });
     return () => { vivo = false; clearTimeout(timer); motor.current?.destruir(); motor.current = null; };
-  }, [dados]);
+  }, [dados, tentativa3d]);
 
   const trocarVista = (v) => { setVista(v); motor.current?.irPara(v); };
   const medidas = texto(t.medidas).split(" · ").filter(Boolean);
@@ -166,7 +192,7 @@ function Projeto({ dados }) {
           : { ...cartao, padding: 8, marginBottom: 12 }}>
           <div ref={caixaRef} style={andando ? estiloPasseio(FUNDO)
             : { position: "relative", ...(cheia ? { flex: 1, minHeight: 0, gridColumn: "1 / -1" } : { height: larga ? "min(620px, 64vh)" : "min(470px, 52vh)" }), borderRadius: 14, overflow: "hidden", background: "#0b0f17" }}>
-            <canvas ref={canvasRef} role="img" aria-label={`Projeto em 3D: ${titulo || "gôndola"}`} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block", outline: "none" }} />
+            <canvas key={tentativa3d} ref={canvasRef} role="img" aria-label={`Projeto em 3D: ${titulo || "gôndola"}`} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block", outline: "none" }} />
             {/* Marca d'água do meio some no passeio (pedido do Ale: atrapalhava a visão de quem anda); o selo do canto fica */}
             {!andando && <img src="/logo-suprema.png" alt="" aria-hidden="true" draggable={false} style={{ position: "absolute", left: "50%", top: "50%", transform: "translate(-50%, -50%)", width: larga ? "min(36%, 340px)" : "min(58%, 260px)", opacity: 0.15, pointerEvents: "none", userSelect: "none" }} />}
             <div aria-hidden="true" style={{ position: "absolute", right: 12, bottom: 12, display: "flex", alignItems: "center", gap: 6, padding: "5px 10px 5px 6px", borderRadius: 999, background: "rgba(255,255,255,.82)", backdropFilter: "blur(6px)", pointerEvents: "none" }}>
@@ -174,7 +200,12 @@ function Projeto({ dados }) {
               <span style={{ color: AZUL, fontSize: 12, fontWeight: 700 }}>Gôndolas Suprema</span>
             </div>
             {estado3d === "carregando" && <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "rgba(255,255,255,.75)", fontSize: 14 }}>Montando o seu projeto…</div>}
-            {estado3d === "erro" && <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: 24, textAlign: "center", color: "rgba(255,255,255,.85)", fontSize: 14, background: "#0b0f17" }}>Este aparelho não conseguiu abrir o 3D. As medidas do seu projeto estão logo abaixo.</div>}
+            {estado3d === "erro" && (
+              <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", gap: 14, alignItems: "center", justifyContent: "center", padding: 24, textAlign: "center", color: "rgba(255,255,255,.85)", fontSize: 14, background: "#0b0f17" }}>
+                Não conseguimos mostrar o 3D agora. As medidas do seu projeto estão logo abaixo.
+                <button type="button" onClick={() => { setEstado3d("carregando"); setTentativa3d(t => t + 1); }} style={{ height: 44, padding: "0 20px", border: 0, borderRadius: 12, background: AMARELO, color: TEXTO, fontSize: 14.5, fontWeight: 700, fontFamily: FONTE, cursor: "pointer" }}>Tentar de novo</button>
+              </div>
+            )}
             {/* No alto da cena: embaixo ela encostava no selo do canto nos celulares estreitos. */}
             {estado3d === "ok" && !mexeu && !andando && <div style={{ position: "absolute", left: 0, right: 0, top: 12, margin: "0 auto", width: "fit-content", maxWidth: "calc(100% - 24px)", padding: "7px 14px", borderRadius: 999, background: "rgba(0,0,0,.6)", color: "#fff", fontSize: 12.5, textAlign: "center", pointerEvents: "none" }}>{toque ? "Arraste para girar · dois dedos aproximam" : "Arraste para girar"}</div>}
             <CamadaPasseio andando={andando} toque={toque} motor={motor} focoAoSair={andarRef} />
@@ -214,6 +245,9 @@ function Projeto({ dados }) {
             <p style={{ color: APAGADO, fontSize: 14.5, lineHeight: 1.55, margin: 0 }}>
               Para ver o projeto de novo ou ajustar alguma medida, é só pedir um novo link ao seu consultor. A gente adora ajudar a deixar a sua loja do jeito certo.
             </p>
+            <div style={{ marginTop: 16 }}>
+              <BotaoWhats numero={whatsDe(dados)} mensagem="Olá! Vi o meu projeto em 3D e quero conversar sobre ele.">Falar com o consultor</BotaoWhats>
+            </div>
           </section>
         </div>
 
