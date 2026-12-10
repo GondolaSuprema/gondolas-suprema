@@ -16,7 +16,7 @@ const APAGADO = "#5d6878";
 const BORDA = "rgba(18,58,102,.10)";
 const FONTE = "'DM Sans', sans-serif";
 const FONTE_TITULO = "'Playfair Display', serif";
-const VISTAS = [["geral", "Geral"], ["ponta", "Quina"], ["frente", "Frente"], ["corredor", "Corredor"], ["giro", "Girar"]];
+const VISTAS = [["geral", "Geral"], ["ponta", "Quina"], ["frente", "Frente"], ["corredor", "Corredor"], ["giro", "Girar"], ["planta", "Planta"]];
 const TOKEN_OK = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const semMovimento = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 const texto = (v) => (typeof v === "string" ? v : "");
@@ -28,9 +28,9 @@ const linkWhats = (numero, mensagem) => `https://wa.me/${numero}?text=${encodeUR
 const LINHA_DO_LINK = { padrao: "fit40", reforcada: "fit60", fit40: "fit40", fit60: "fit60" };
 const configDoLink = (c) => ({ ...c, linha: LINHA_DO_LINK[c.linha] || "fit40", vista: c.vista || "ponta" });
 
-function BotaoWhats({ numero, mensagem, children }) {
+function BotaoWhats({ numero, mensagem, children, secundario = false }) {
   return (
-    <a href={linkWhats(numero, mensagem)} target="_blank" rel="noopener noreferrer" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 10, height: 48, padding: "0 20px", borderRadius: 12, background: "#1f9d55", color: "#fff", fontSize: 15, fontWeight: 700, fontFamily: FONTE, textDecoration: "none", WebkitTapHighlightColor: "transparent" }}>
+    <a href={linkWhats(numero, mensagem)} target="_blank" rel="noopener noreferrer" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 10, height: 48, padding: "0 20px", borderRadius: 12, background: secundario ? "#fff" : "#1f9d55", color: secundario ? "#17804a" : "#fff", border: secundario ? "1px solid rgba(31,157,85,.45)" : 0, boxSizing: "border-box", fontSize: 15, fontWeight: 700, fontFamily: FONTE, textDecoration: "none", WebkitTapHighlightColor: "transparent" }}>
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.3-.4.8-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3Z"/></svg>
       {children}
     </a>
@@ -54,7 +54,10 @@ function chaveDaAba(token) {
 }
 
 export default function ProjetoCliente({ token }) {
-  const [situacao, setSituacao] = useState("carregando"); // carregando | ok | usado | nao-existe | falha
+  const [situacao, setSituacao] = useState("carregando"); // carregando | convite | ok | usado | nao-existe | falha
+  // O link só é gasto no toque em "Ver o meu projeto": abrir a página não gasta (prévia de celular, antivírus,
+  // ou o cliente trocar do navegador do WhatsApp para o Safari/Chrome antes de tocar).
+  const [quisVer, setQuisVer] = useState(false);
   const [dados, setDados] = useState(null);
   const [tentativa, setTentativa] = useState(0);
   const pedido = useRef(-1);
@@ -67,6 +70,10 @@ export default function ProjetoCliente({ token }) {
       if (d?.config && typeof d.config === "object") { setDados(d); setSituacao("ok"); return; }
     } catch {}
     if (!TOKEN_OK.test(token || "")) { setSituacao("nao-existe"); return; }
+    // Esta aba já pediu o projeto antes (a resposta se perdeu ou recarregou no "Preparando…"): pede de novo direto.
+    let jaPediu = false;
+    try { jaPediu = !!sessionStorage.getItem(`projeto-link-aparelho:${token}`); } catch {}
+    if (!quisVer && !jaPediu) { setSituacao("convite"); return; }
     if (pedido.current === tentativa) return; // o efeito pode rodar duas vezes: o link não pode ser gasto à toa
     pedido.current = tentativa;
     setSituacao("carregando");
@@ -82,11 +89,12 @@ export default function ProjetoCliente({ token }) {
         setSituacao(data?.usado ? "usado" : "nao-existe");
       }
     }, () => setSituacao("falha"));
-  }, [token, tentativa]);
+  }, [token, tentativa, quisVer]);
 
   if (situacao === "ok" && dados) return <Projeto dados={dados} />;
   const avisos = {
     carregando: { titulo: "Preparando o seu projeto…", texto: "Só um instante." },
+    convite: { titulo: "O seu projeto está pronto", texto: "Preparado especialmente para você pelo nosso consultor. Por segurança, este link abre uma vez só: toque abaixo quando quiser ver, com calma." },
     usado: { titulo: "Este link já foi aberto", texto: "Por segurança, cada link do seu projeto abre uma vez só. É só pedir um novo link ao seu consultor para ver de novo quando quiser." },
     "nao-existe": { titulo: "Link não encontrado", texto: "Confira se o link chegou completo ou peça um novo ao seu consultor." },
     falha: { titulo: "Não conseguimos abrir agora", texto: "Confira a sua internet e tente de novo." },
@@ -103,6 +111,9 @@ export default function ProjetoCliente({ token }) {
             <BotaoWhats numero={whatsDe(dados)} mensagem="Olá! Tentei abrir o link do meu projeto em 3D, mas ele já tinha sido aberto. Pode me mandar um novo?">Pedir um novo link</BotaoWhats>
           </div>
         )}
+        {situacao === "convite" && (
+          <button onClick={() => setQuisVer(true)} style={{ marginTop: 22, height: 50, padding: "0 26px", border: 0, borderRadius: 12, background: AZUL, color: "#fff", fontSize: 16, fontWeight: 700, fontFamily: FONTE, cursor: "pointer", WebkitTapHighlightColor: "transparent" }}>Ver o meu projeto</button>
+        )}
         {situacao === "falha" && (
           <button onClick={() => setTentativa(t => t + 1)} style={{ marginTop: 20, height: 46, padding: "0 22px", border: 0, borderRadius: 12, background: AZUL, color: "#fff", fontSize: 15, fontWeight: 700, fontFamily: FONTE, cursor: "pointer" }}>Tentar de novo</button>
         )}
@@ -113,11 +124,16 @@ export default function ProjetoCliente({ token }) {
 
 function Projeto({ dados }) {
   const canvasRef = useRef(null);
+  const rotulosRef = useRef(null); // as medidas do 3D são desenhadas aqui, por cima da cena
   const motor = useRef(null);
   const [estado3d, setEstado3d] = useState("carregando"); // carregando | ok | erro
   const [tentativa3d, setTentativa3d] = useState(0); // "Tentar de novo": canvas novo, porque o contexto do antigo já caiu
   const [vista, setVista] = useState(dados.config.vista || "ponta");
   const [mexeu, setMexeu] = useState(false);
+  // O cliente escolhe ver as medidas (só na tela dele).
+  const [verMedidas, setVerMedidas] = useState(dados.config.vista === "planta");
+  const telaAtual = useRef({});
+  telaAtual.current = { verMedidas };
   // Já nasce com a largura certa: o Projeto só aparece no navegador (depois do banco), nunca no servidor.
   // Começar em true fazia o celular piscar o título grande do computador antes de encolher.
   const [larga, setLarga] = useState(() => typeof window === "undefined" || window.innerWidth >= 860);
@@ -147,7 +163,7 @@ function Projeto({ dados }) {
       if (!vivo || !canvasRef.current) return;
       motor.current = criarProjeto3D({
         canvas: canvasRef.current,
-        camadaRotulos: null,
+        camadaRotulos: rotulosRef.current,
         compacto: toque || window.innerWidth < 720,
         semMovimento: semMovimento(),
         config: configDoLink(dados.config),
@@ -157,12 +173,15 @@ function Projeto({ dados }) {
         aoFalhar: () => { clearTimeout(timer); timer = setTimeout(() => setEstado3d("erro"), 2500); },
         aoVoltar: () => { clearTimeout(timer); setEstado3d("ok"); },
       });
+      motor.current.mostrarMedidas(telaAtual.current.verMedidas);
       setEstado3d("ok");
     }).catch((e) => { console.error("Projeto do cliente:", e); if (vivo) setEstado3d("erro"); });
     return () => { vivo = false; clearTimeout(timer); motor.current?.destruir(); motor.current = null; };
   }, [dados, tentativa3d]);
 
-  const trocarVista = (v) => { setVista(v); motor.current?.irPara(v); };
+  useEffect(() => { motor.current?.mostrarMedidas(verMedidas); }, [verMedidas]);
+  // A planta baixa já abre com as medidas: sem elas, é só um desenho visto de cima.
+  const trocarVista = (v) => { setVista(v); if (v === "planta") setVerMedidas(true); motor.current?.irPara(v); };
   const medidas = texto(t.medidas).split(" · ").filter(Boolean);
   const cartao = { background: "#fff", border: `1px solid ${BORDA}`, borderRadius: 20, boxShadow: "0 10px 30px rgba(18,58,102,.06)" };
 
@@ -193,6 +212,7 @@ function Projeto({ dados }) {
           <div ref={caixaRef} style={andando ? estiloPasseio(FUNDO)
             : { position: "relative", ...(cheia ? { flex: 1, minHeight: 0, gridColumn: "1 / -1" } : { height: larga ? "min(620px, 64vh)" : "min(470px, 52vh)" }), borderRadius: 14, overflow: "hidden", background: "#0b0f17" }}>
             <canvas key={tentativa3d} ref={canvasRef} role="img" aria-label={`Projeto em 3D: ${titulo || "gôndola"}`} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block", outline: "none" }} />
+            <div ref={rotulosRef} aria-hidden="true" style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: "none" }} />
             {/* Marca d'água do meio some no passeio (pedido do Ale: atrapalhava a visão de quem anda); o selo do canto fica */}
             {!andando && <img src="/logo-suprema.png" alt="" aria-hidden="true" draggable={false} style={{ position: "absolute", left: "50%", top: "50%", transform: "translate(-50%, -50%)", width: larga ? "min(36%, 340px)" : "min(58%, 260px)", opacity: 0.15, pointerEvents: "none", userSelect: "none" }} />}
             <div aria-hidden="true" style={{ position: "absolute", right: 12, bottom: 12, display: "flex", alignItems: "center", gap: 6, padding: "5px 10px 5px 6px", borderRadius: 999, background: "rgba(255,255,255,.82)", backdropFilter: "blur(6px)", pointerEvents: "none" }}>
@@ -210,11 +230,22 @@ function Projeto({ dados }) {
             {estado3d === "ok" && !mexeu && !andando && <div style={{ position: "absolute", left: 0, right: 0, top: 12, margin: "0 auto", width: "fit-content", maxWidth: "calc(100% - 24px)", padding: "7px 14px", borderRadius: 999, background: "rgba(0,0,0,.6)", color: "#fff", fontSize: 12.5, textAlign: "center", pointerEvents: "none" }}>{toque ? "Arraste para girar · dois dedos aproximam" : "Arraste para girar"}</div>}
             <CamadaPasseio andando={andando} toque={toque} motor={motor} focoAoSair={andarRef} />
           </div>
-          <div role="group" aria-label="Ver de" style={{ display: "grid", gridTemplateColumns: `repeat(${VISTAS.length}, 1fr)`, gap: 4, padding: 4, marginTop: 8, borderRadius: 12, background: cheia ? "#fff" : FUNDO, ...(cheia ? { border: `1px solid ${BORDA}` } : {}) }}>
+          <div role="group" aria-label="Ver de" style={{ display: "grid", gridTemplateColumns: `repeat(${larga || deitado ? VISTAS.length : 3}, 1fr)`, gap: 4, padding: 4, marginTop: 8, borderRadius: 12, background: cheia ? "#fff" : FUNDO, ...(cheia ? { border: `1px solid ${BORDA}` } : {}) }}>
             {VISTAS.map(([k, n]) => (
               <button key={k} aria-pressed={vista === k} onClick={() => trocarVista(k)} style={{ height: cheia && deitado ? 38 : toque ? 44 : 40, border: 0, borderRadius: 9, background: vista === k ? AZUL : "transparent", color: vista === k ? "#fff" : TEXTO, fontSize: 14, fontWeight: vista === k ? 700 : 500, fontFamily: FONTE, cursor: "pointer", WebkitTapHighlightColor: "transparent" }}>{n}</button>
             ))}
           </div>
+          {/* Tela cheia com o celular deitado: a linha das vistas e a dos botões já ocupam o espaço; estas opções ficam fora. */}
+          {!(cheia && deitado) && (
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 8 }}>
+              {[["medidas", "Medidas", verMedidas, setVerMedidas]].map(([k, n, ligado, mudar]) => (
+                <label key={k} style={{ display: "inline-flex", alignItems: "center", gap: 9, height: toque ? 44 : 40, padding: "0 14px 0 12px", borderRadius: 12, border: `1px solid ${ligado ? AZUL : "rgba(18,58,102,.18)"}`, background: ligado ? "rgba(18,58,102,.06)" : "#fff", color: TEXTO, fontSize: 14, fontWeight: 600, fontFamily: FONTE, cursor: "pointer", userSelect: "none", WebkitTapHighlightColor: "transparent" }}>
+                  <input type="checkbox" checked={ligado} onChange={e => mudar(e.target.checked)} style={{ width: 18, height: 18, margin: 0, accentColor: AZUL, cursor: "pointer" }} />
+                  {n}
+                </label>
+              ))}
+            </div>
+          )}
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 8, marginTop: 8 }}>
             <button ref={andarRef} type="button" disabled={estado3d !== "ok"} onClick={() => motor.current?.andar()} style={{ height: 48, display: "flex", alignItems: "center", justifyContent: "center", gap: 10, border: 0, borderRadius: 12, background: AMARELO, color: TEXTO, fontSize: larga ? 15 : 14, fontWeight: 700, fontFamily: FONTE, cursor: estado3d === "ok" ? "pointer" : "default", opacity: estado3d === "ok" ? 1 : 0.5, WebkitTapHighlightColor: "transparent" }}>
               <IconeAndar tamanho={22} />
@@ -245,8 +276,10 @@ function Projeto({ dados }) {
             <p style={{ color: APAGADO, fontSize: 14.5, lineHeight: 1.55, margin: 0 }}>
               Para ver o projeto de novo ou ajustar alguma medida, é só pedir um novo link ao seu consultor. A gente adora ajudar a deixar a sua loja do jeito certo.
             </p>
-            <div style={{ marginTop: 16 }}>
-              <BotaoWhats numero={whatsDe(dados)} mensagem="Olá! Vi o meu projeto em 3D e quero conversar sobre ele.">Falar com o consultor</BotaoWhats>
+            {/* A mensagem já leva qual projeto o cliente viu: o consultor sabe na hora de qual se trata. */}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 16 }}>
+              <BotaoWhats numero={whatsDe(dados)} mensagem={`Olá! Vi o meu projeto em 3D${titulo ? ` (${titulo})` : ""} e quero seguir com ele.`}>Quero este projeto</BotaoWhats>
+              <BotaoWhats secundario numero={whatsDe(dados)} mensagem={`Olá! Vi o meu projeto em 3D${titulo ? ` (${titulo})` : ""} e fiquei com uma dúvida.`}>Tirar uma dúvida</BotaoWhats>
             </div>
           </section>
         </div>

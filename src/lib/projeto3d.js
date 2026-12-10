@@ -10,7 +10,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
-import { COL_X, COL_Z, VAO, FACE_Z, LINHAS, ALTURAS, LETRA_PAREDE, ATRAS_PAREDE, MAX_MODULOS, MAX_PAREDES_LADO, MAX_MODULOS_LADO, MAX_FILAS, MAX_CORREDORES_FILA, LARGURA_CORREDOR, comprimentoFileira, corredoresDe, MPP_LINHAS, MAX_MODULOS_MPP, MAX_FILAS_MPP, MAX_MODULOS_LADO_MPP, layoutMPP, larguraFileira, layoutDe, paredesDe, trechosDoLado, nomeModuloParede, VAO_COLUNA, PROF_PILAR, CANTO_ATE_COLUNA } from "./projetoMedidas";
+import { COL_X, COL_Z, VAO, FACE_Z, LINHAS, ALTURAS, LETRA_PAREDE, ATRAS_PAREDE, MAX_MODULOS, MAX_PAREDES_LADO, MAX_MODULOS_LADO, MAX_FILAS, MAX_CORREDORES_FILA, LARGURA_CORREDOR, comprimentoFileira, avancoFace, corredoresDe, MPP_LINHAS, MAX_MODULOS_MPP, MAX_FILAS_MPP, MAX_MODULOS_LADO_MPP, layoutMPP, larguraFileira, layoutDe, paredesDe, trechosDoLado, nomeModuloParede, VAO_COLUNA, PROF_PILAR, CANTO_ATE_COLUNA } from "./projetoMedidas";
 
 const Y_BASE = 0.135;
 const CHAVES = ["aco", "amarelo", "furo", "nylon", "rosca", "arame", "gancho", "etiqueta", "pilar", "mppAco", "mppLong", "mppFuro", "mdf"];
@@ -1041,11 +1041,13 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
 
     for (let i = unidades.length - 1; i >= 0; i--) if (!querer.has(unidades[i].chave)) unidades.splice(i, 1);
     modelos.forEach((m) => { m.usados = 0; });
+    const porChave = new Map(unidades.map((v) => [v.chave, v]));
     for (const [chave, u0] of querer) {
-      let u = unidades.find((v) => v.chave === chave);
+      let u = porChave.get(chave);
       if (!u) {
         u = { chave, modelo: modelo(estado.linha, u0.altura, u0.tipo), xAtual: u0.x, zAtual: u0.z, yAtual: semMovimento ? 0 : 0.55 };
         unidades.push(u);
+        porChave.set(chave, u);
       }
       u.xAlvo = u0.x; u.zAlvo = u0.z; u.rot = u0.rot;
       u.slot = u.modelo.usados++;
@@ -1095,8 +1097,27 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     pedirQuadro(3);
   }
 
+  // Acima do forro ele some: dá para ver a loja inteira de cima.
+  function atualizarTeto() {
+    const acimaDoForro = camera.position.y > peDireito() - 0.05;
+    if (teto[0].visible === acimaDoForro) teto.forEach((o) => { o.visible = !acimaDoForro; });
+  }
+
   // ── Câmeras prontas ──
   let voo = null;
+  // Planta baixa: de cima, reto para baixo, com lente fechada (quase sem perspectiva). A entrada fica embaixo e o fundo em cima.
+  const LENTE_PLANTA = 20;
+  let planta = false;
+  function modoPlanta(ligar) {
+    if (planta === ligar) return;
+    planta = ligar;
+    controles.minPolarAngle = ligar ? 0 : 0.12;
+    controles.enableRotate = !ligar; // na planta, arrastar não inclina; só aproxima
+    controles.maxDistance = ligar ? 110 : 60;
+    camera.near = ligar ? 0.5 : 0.05;
+    camera.far = ligar ? 160 : 120;
+    ajustarLente();
+  }
   // Distância exata para a gôndola inteira caber no quadro, seja qual for o formato da tela.
   // Com "centrar", também move a mira para a gôndola ficar no meio da imagem.
   function enquadrar(dir, alvo, centrar = true, caixa = null) {
@@ -1154,6 +1175,17 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     if (passeio.ativo) return;
     estado.vista = vista;
     controles.autoRotate = vista === "giro" && !semMovimento;
+    const saiuDaPlanta = planta && vista !== "planta";
+    modoPlanta(vista === "planta");
+    if (vista === "planta") {
+      const l = limites();
+      const alvo = new THREE.Vector3((l.xMin + l.xMax) / 2, 0, (l.zMin + l.zMax) / 2);
+      const dir = new THREE.Vector3(0.0006, 1, 0).normalize(); // um fio para a entrada: a câmera sabe para que lado é "em cima"
+      const d = Math.min(enquadrar(dir, alvo) * 1.25, controles.maxDistance); // folga para os números das medidas na borda
+      voarPara(dir.multiplyScalar(d).add(alvo), alvo, true);
+      return;
+    }
+    if (saiuDaPlanta) instantaneo = true; // a lente muda de uma vez: um voo com a lente trocando daria um tranco
     const l = limites();
     const total = l.xMax - l.xMin;
     const temParede = !!(l.Le || l.Ld || l.Lf);
@@ -1227,7 +1259,7 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
   function verLado(lado) {
     const sinal = lado === "esq" ? 1 : -1;
     estado.ladoCamera = sinal;
-    if (estado.vista === "giro" || estado.vista === "corredor") return;
+    if (estado.vista === "giro" || estado.vista === "corredor" || estado.vista === "planta") return;
     if (estado.vista !== "geral" && Math.sign(camera.position.z - controles.target.z) === sinal) return;
     irPara(estado.vista === "geral" ? "ponta" : estado.vista || "ponta");
     aoMudarVista?.(estado.vista);
@@ -1235,7 +1267,7 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
 
   // Trocou o tipo de uma parede que não está à vista: a câmera enquadra só ela, de cima, para olhar por cima do centro.
   function verParede(lado) {
-    if (estado.vista === "giro") return;
+    if (estado.vista === "giro" || estado.vista === "planta") return;
     const n = lado === "esq" ? [0, -1] : lado === "dir" ? [0, 1] : [1, 0];
     const olhar = camera.position.clone().sub(controles.target);
     if ((olhar.x * n[0] + olhar.z * n[1]) / (Math.hypot(olhar.x, olhar.z) || 1) > 0.25) return;
@@ -1295,10 +1327,11 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     const l = limites();
     const foraDoCorredor = estado.vista !== "corredor";
     const verCentro = rotulosLigados.centro && foraDoCorredor && !!l.centro && !ehMPP();
+    const naPlanta = estado.vista === "planta";
     const verParedes = rotulosLigados.parede && foraDoCorredor && !ehMPP();
     const passo = VAO + COL_X;
     const doLadoEsquerdo = camera.position.z >= controles.target.z;
-    tagLado.style.display = verCentro ? "block" : "none";
+    tagLado.style.display = verCentro && !naPlanta ? "block" : "none";
     if (verCentro) tagLado.textContent = doLadoEsquerdo ? "Vendo o lado esquerdo" : "Vendo o lado direito";
     const f = doLadoEsquerdo ? 0 : fileiras() - 1; // a fila mais perto da câmera (a 1 fica do lado esquerdo); os números vão em todos os corredores dela
     const daFila = corredoresDe(estado).filter((c) => c.f === f);
@@ -1347,6 +1380,131 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     });
   }
   function mostrarRotulos(v) { rotulosLigados = v; atualizarRotulos(); }
+
+  // ── Medidas no 3D (cotas) ──
+  // Linha com tracinhos nas pontas e o número no meio. Ficam por cima do 3D (na tela) e entram na imagem quando ligadas.
+  // O número é o mesmo das medidas do projeto (a ponta Reforçada conta 0,78 m, como no orçamento), a linha segue o desenho.
+  let medidasLigadas = false;
+  const camadaCotas = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  camadaCotas.setAttribute("aria-hidden", "true");
+  camadaCotas.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;display:none;";
+  camadaRotulos?.prepend(camadaCotas);
+  const emMetros = (v) => `${v.toFixed(2).replace(".", ",")} m`;
+  function cotasDoProjeto() {
+    const l = limites(), lista = [];
+    // Medida que não for número (combinação de layout sem o campo) fica de fora, em vez de travar o desenho.
+    const cota = (a, b, v) => { if (Number.isFinite(v) && [...a, ...b].every(Number.isFinite)) lista.push({ a, b, texto: emMetros(v) }); };
+    const perto = camera.position.z >= controles.target.z; // a fila do lado esquerdo (+Z) está mais perto da câmera
+    const s = perto ? 1 : -1;
+    const piso = 0.02;
+    if (ehMPP()) {
+      const m = l.mpp, y = m.altura + 0.2;
+      if (m.centro) {
+        const f0 = perto ? 0 : m.filas.length - 1;
+        cota([m.centro.xMin, y, m.filas[f0]], [m.centro.xMax, y, m.filas[f0]], m.comprimento);
+        const xE = m.centro.xMax + 0.15;
+        cota([xE, y, -m.centro.z], [xE, y, m.centro.z], m.largura);
+        cota([xE, 0, m.filas[f0] + (s * m.prof) / 2], [xE, m.altura, m.filas[f0] + (s * m.prof) / 2], m.altura);
+        const f1 = f0 + (perto ? 1 : -1);
+        if (m.filas[f1] !== undefined) cota([m.centro.xMax - 0.35, piso, m.filas[f0] - (s * m.prof) / 2], [m.centro.xMax - 0.35, piso, m.filas[f1] + (s * m.prof) / 2], LARGURA_CORREDOR);
+      } else {
+        const w = m.paredes[0];
+        if (w) {
+          const [x, z] = m.noLado(w.lado, w.inicio + w.comprimento);
+          const xa = w.lado === "fundo" ? x : x + 0.12, za = w.lado === "fundo" ? z - 0.12 : z;
+          cota([xa, 0, za], [xa, m.altura, za], m.altura);
+        }
+      }
+      for (const w of m.paredes) {
+        const a = m.noLado(w.lado, w.inicio), b = m.noLado(w.lado, w.inicio + w.comprimento);
+        cota([a[0], y, a[1]], [b[0], y, b[1]], w.comprimento);
+      }
+    } else {
+      if (l.centro) {
+        const y = ALTURAS[estado.altura].m + 0.2;
+        const f0 = perto ? 0 : estado.filas.length - 1;
+        const meiaLarg = larguraFileira(estado.linha) / 2;
+        const L = comprimentoFileira(estado.modulos), p = avancoFace(estado.linha);
+        const atras = estado.pontas >= 2 ? p : 0, frente = estado.pontas >= 1 ? p : 0;
+        const valor = L + estado.pontas * LINHAS[estado.linha].medidaPonta;
+        for (const c of corredoresDe(estado)) if (c.f === f0) cota([c.x0 - atras, y, c.z], [c.x0 + L + frente, y, c.z], valor);
+        const xE = l.centro.xMax + 0.15;
+        const n = estado.filas.length;
+        cota([xE, y, -l.centro.z], [xE, y, l.centro.z], n * larguraFileira(estado.linha) + (n - 1) * LARGURA_CORREDOR);
+        const zA = zDaFileira(f0) + s * meiaLarg;
+        cota([xE, 0, zA], [xE, ALTURAS[estado.altura].m, zA], ALTURAS[estado.altura].m);
+        const f1 = f0 + (perto ? 1 : -1);
+        if (f1 >= 0 && f1 < n) cota([l.centro.xMax - 0.35, piso, zDaFileira(f0) - s * meiaLarg], [l.centro.xMax - 0.35, piso, zDaFileira(f1) + s * meiaLarg], LARGURA_CORREDOR);
+      }
+      const q = paredesDe(estado), y = ALTURAS[estado.alturaParede].m + 0.2;
+      trechosDoLado(q.esq).forEach(({ n, inicio }) => cota([l.inicioE + inicio, y, l.planoLateral], [l.inicioE + inicio + comprimentoFileira(n), y, l.planoLateral], comprimentoFileira(n)));
+      trechosDoLado(q.dir).forEach(({ n, inicio }) => cota([l.inicioD + inicio, y, -l.planoLateral], [l.inicioD + inicio + comprimentoFileira(n), y, -l.planoLateral], comprimentoFileira(n)));
+      trechosDoLado(q.fundo).forEach(({ n, inicio }) => cota([l.planoFundo, y, l.fundoIni - inicio], [l.planoFundo, y, l.fundoIni - inicio - comprimentoFileira(n)], comprimentoFileira(n)));
+      // Altura da parede: quando não há centro ou quando ela é diferente da do centro
+      if ((l.Le || l.Ld || l.Lf) && (!l.centro || estado.alturaParede !== estado.altura)) {
+        const h = ALTURAS[estado.alturaParede].m;
+        if (l.Le) cota([l.inicioE + l.Le + 0.12, 0, l.vaoInterno], [l.inicioE + l.Le + 0.12, h, l.vaoInterno], h);
+        else if (l.Ld) cota([l.inicioD + l.Ld + 0.12, 0, -l.vaoInterno], [l.inicioD + l.Ld + 0.12, h, -l.vaoInterno], h);
+        else cota([l.planoFundo + l.avanco, 0, l.fundoIni + 0.12], [l.planoFundo + l.avanco, h, l.fundoIni + 0.12], h);
+      }
+    }
+    // Espaço livre: do centro até as paredes do lado, ou de uma parede à outra quando não há centro
+    const xC = l.centro ? l.centro.xMax - 0.35 : Math.min(l.Le ? l.inicioE + l.Le : Infinity, l.Ld ? l.inicioD + l.Ld : Infinity) - 0.4;
+    if (l.centro) {
+      if (l.Le) cota([xC, piso, l.centro.z], [xC, piso, l.vaoInterno], l.vaoInterno - l.centro.z);
+      if (l.Ld) cota([xC, piso, -l.centro.z], [xC, piso, -l.vaoInterno], l.vaoInterno - l.centro.z);
+    } else if (l.Le && l.Ld) cota([xC, piso, l.vaoInterno], [xC, piso, -l.vaoInterno], 2 * l.vaoInterno);
+    return lista;
+  }
+  // Cotas na tela (largura w, altura h): [{ x1, y1, x2, y2, tx, ty, texto }], sem número em cima de número.
+  const pA = new THREE.Vector3(), pB = new THREE.Vector3();
+  // Recorte de segmento num retângulo (Liang–Barsky); devolve o pedaço de dentro ou null.
+  function recortar(x1, y1, x2, y2, xmin, ymin, xmax, ymax) {
+    let t0 = 0, t1 = 1;
+    const dx = x2 - x1, dy = y2 - y1;
+    for (const [p, q] of [[-dx, x1 - xmin], [dx, xmax - x1], [-dy, y1 - ymin], [dy, ymax - y1]]) {
+      if (p === 0) { if (q < 0) return null; continue; }
+      const r = q / p;
+      if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; }
+      else { if (r < t0) return null; if (r < t1) t1 = r; }
+    }
+    return [x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy];
+  }
+  function cotasNaTela(w, h) {
+    const saida = [], ocupado = [];
+    for (const c of cotasDoProjeto()) {
+      pA.set(...c.a).project(camera);
+      pB.set(...c.b).project(camera);
+      if (pA.z > 1 || pB.z > 1 || pA.z < -1 || pB.z < -1) continue;
+      const x1 = ((pA.x + 1) / 2) * w, y1 = ((1 - pA.y) / 2) * h, x2 = ((pB.x + 1) / 2) * w, y2 = ((1 - pB.y) / 2) * h;
+      if (Math.hypot(x2 - x1, y2 - y1) < 34) continue; // de pé, vista de cima (planta), ou longe demais
+      const meia = c.texto.length * 3.6 + 8;
+      // O número fica no meio do trecho VISÍVEL da cota, inteiro dentro da tela (nada de etiqueta cortada na borda).
+      const vis = recortar(x1, y1, x2, y2, meia + 4, 15, w - meia - 4, h - 15);
+      if (!vis) continue;
+      const tx = (vis[0] + vis[2]) / 2, ty = (vis[1] + vis[3]) / 2;
+      if (ocupado.some(([a, b, mw]) => Math.abs(a - tx) < mw + meia && Math.abs(b - ty) < 20)) continue;
+      ocupado.push([tx, ty, meia]);
+      saida.push({ x1, y1, x2, y2, tx, ty, texto: c.texto });
+    }
+    return saida;
+  }
+  function desenharCotas() {
+    const ver = medidasLigadas && !passeio.ativo;
+    camadaCotas.style.display = ver ? "block" : "none";
+    if (!ver) return;
+    let svg = "";
+    for (const { x1, y1, x2, y2, tx, ty, texto } of cotasNaTela(W, H_TELA)) {
+      const L = Math.hypot(x2 - x1, y2 - y1), nx = (-(y2 - y1) / L) * 6, ny = ((x2 - x1) / L) * 6;
+      const linha = `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}M${(x1 - nx).toFixed(1)} ${(y1 - ny).toFixed(1)}L${(x1 + nx).toFixed(1)} ${(y1 + ny).toFixed(1)}M${(x2 - nx).toFixed(1)} ${(y2 - ny).toFixed(1)}L${(x2 + nx).toFixed(1)} ${(y2 + ny).toFixed(1)}`;
+      const lw = texto.length * 7.2 + 14;
+      svg += `<path d="${linha}" fill="none" stroke="rgba(255,255,255,.92)" stroke-width="4" stroke-linecap="round"/><path d="${linha}" fill="none" stroke="#14202e" stroke-width="1.6" stroke-linecap="round"/>`
+        + `<rect x="${(tx - lw / 2).toFixed(1)}" y="${(ty - 11).toFixed(1)}" width="${lw.toFixed(1)}" height="22" rx="11" fill="#fff" stroke="rgba(20,32,46,.25)"/>`
+        + `<text x="${tx.toFixed(1)}" y="${(ty + 4.2).toFixed(1)}" text-anchor="middle" font-family="'DM Sans',Arial,sans-serif" font-size="12.5" font-weight="700" fill="#14202e">${texto}</text>`;
+    }
+    camadaCotas.innerHTML = svg;
+  }
+  function mostrarMedidas(v) { medidasLigadas = !!v; desenharCotas(); pedirQuadro(2); }
 
   // ── Passeio: andar pelo projeto na altura dos olhos ──
   // Quem anda é um cilindro de RAIO em volta dos olhos. Os obstáculos saem das próprias peças montadas
@@ -1414,7 +1572,7 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
 
   function ajustarLente() {
     if (passeio.entrada) return; // na descida a lente abre aos poucos (atualizarPasseio)
-    camera.fov = passeio.ativo ? lenteDoPasseio() : LENTE_ORBITA;
+    camera.fov = passeio.ativo ? lenteDoPasseio() : planta ? LENTE_PLANTA : LENTE_ORBITA;
     camera.updateProjectionMatrix();
   }
 
@@ -1425,6 +1583,8 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     escreverPosicoes();
     calcularObstaculos();
     passeio.vistaAntes = estado.vista || "ponta";
+    const fovAntes = camera.fov;
+    modoPlanta(false); // quem anda vê com a lente do passeio; ao sair, volta para a planta se estava nela
     estado.vista = "";
     voo = null;
     controles.autoRotate = false;
@@ -1442,7 +1602,7 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     const fim = new THREE.Quaternion().setFromEuler(new THREE.Euler(passeio.pitch, passeio.yaw, 0, "YXZ"));
     passeio.entrada = null;
     ajustarLente(); // sem animação, a lente já fica a do passeio
-    passeio.entrada = semMovimento ? null : { de: camera.position.clone(), qDe: camera.quaternion.clone(), qPara: fim, fovDe: LENTE_ORBITA, ini: performance.now(), dur: 1400 };
+    passeio.entrada = semMovimento ? null : { de: camera.position.clone(), qDe: camera.quaternion.clone(), qPara: fim, fovDe: fovAntes, ini: performance.now(), dur: 1400 };
     if (passeio.entrada) { camera.fov = passeio.entrada.fovDe; camera.updateProjectionMatrix(); }
     canvas.style.touchAction = "none"; // no passeio, todo gesto em cima do 3D é para olhar
     canvas.style.cursor = "grab";
@@ -1657,10 +1817,17 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     pedirQuadro(4);
   }
 
-  // ── Laço: só desenha quando algo muda ──
-  let quadrosPedidos = 0, ultimoMovimento = 0, antes = performance.now();
+  // ── Laço: só desenha quando algo muda, e dorme quando nada mexe ──
+  // Parado por 2 s, o laço para de rodar (poupa a bateria do celular); qualquer pedido de quadro o acorda.
+  // O desenho é o mesmo: dormir só deixa de conferir 60 vezes por segundo se algo mudou.
+  const DORMIR_APOS_MS = 2000;
+  let quadrosPedidos = 0, ultimoMovimento = 0, ultimaAtividade = performance.now(), antes = performance.now();
   let vivo = true, visivel = true, idLaco = 0, iniciado = false;
-  function pedirQuadro(n = 2) { quadrosPedidos = Math.max(quadrosPedidos, n); }
+  function pedirQuadro(n = 2) {
+    quadrosPedidos = Math.max(quadrosPedidos, n);
+    ultimaAtividade = performance.now();
+    if (!idLaco) ligarLaco();
+  }
 
   // Aparelho fraco: se girar sair lento, reduz a nitidez e congela o reflexo enquanto a câmera anda.
   let fraco = false, medidos = 0, somaMs = 0;
@@ -1706,9 +1873,7 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
 
     if (passeio.ativo) atualizarPasseio(agora, dt);
     else controles.update();
-    // Acima do forro ele some: dá para ver a loja inteira de cima.
-    const acimaDoForro = camera.position.y > peDireito() - 0.05;
-    if (teto[0].visible === acimaDoForro) teto.forEach((o) => { o.visible = !acimaDoForro; });
+    atualizarTeto();
     if (controles.autoRotate) pedirQuadro(2);
 
     // Girando: sem o sombreamento fino, para ficar fluido. Parou: um quadro completo.
@@ -1724,15 +1889,24 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
       if (!(fraco && movendo)) desenharReflexo();
       composer.render(dt);
       if (rotulosLigados.centro || rotulosLigados.parede || rotulosLigados.mpp || rotulosLigados.mppParede) atualizarRotulos();
+      desenharCotas();
     }
+
+    // Nada mexendo há 2 s (nem câmera, nem animação, nem dedo na tela, nem passeio): o laço dorme.
+    if (voo || mexeu || passeio.ativo || controles.autoRotate || baixo || movendo || quadrosPedidos > 0) ultimaAtividade = agora;
+    else if (agora - ultimaAtividade > DORMIR_APOS_MS) { cancelAnimationFrame(idLaco); idLaco = 0; }
   }
   function ligarLaco() {
-    if (vivo && visivel && !idLaco) { antes = performance.now(); pedirQuadro(2); idLaco = requestAnimationFrame(laco); }
+    if (!vivo || !visivel || idLaco) return;
+    antes = performance.now();
+    ultimaAtividade = antes;
+    quadrosPedidos = Math.max(quadrosPedidos, 2);
+    idLaco = requestAnimationFrame(laco);
   }
 
   // ── Mouse e toque ──
   let aoTocar = null, baixo = false;
-  const soltarVista = () => { if (estado.vista !== "giro" && estado.vista) { estado.vista = ""; aoMudarVista?.(""); } };
+  const soltarVista = () => { if (estado.vista !== "giro" && estado.vista !== "planta" && estado.vista) { estado.vista = ""; aoMudarVista?.(""); } };
   const aoIniciarControle = () => {
     aoTocar = { pos: camera.position.clone(), alvo: controles.target.clone(), voo, vista: estado.vista };
     if (voo) soltarVista(); // a câmera para no meio do caminho
@@ -1835,7 +2009,7 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
   }
 
   // Imagem para mandar ao cliente: quadro completo em alta resolução, com as medidas numa faixa embaixo.
-  function gerarImagem({ titulo, extras = [], medidas, nota }) {
+  function gerarImagem({ titulo, extras = [], medidas, nota, whatsapp = "", slogan = "" }) {
     if (renderer.getContext().isContextLost()) throw new Error("WebGL indisponível"); // sairia uma imagem preta
     // Termina na hora o que estiver animando: a imagem tem que sair com a configuração final.
     for (const u of unidades) { u.xAtual = u.xAlvo; u.zAtual = u.zAlvo; u.yAtual = 0; }
@@ -1851,15 +2025,38 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     const fator = Math.min(1600 / Math.max(W, H_TELA), 4);
     gtao.enabled = true;
     definirNitidez(fator);
+    atualizarTeto(); // a câmera pode ter pulado para cima do forro: as molduras dos painéis não podem aparecer
     desenharReflexo();
     composer.render(0);
 
     const largura = canvas.width, altura = canvas.height;
+    const cotasImg = medidasLigadas && !passeio.ativo ? cotasNaTela(W, H_TELA) : [];
     const faixaBase = Math.round(Math.max(150, largura * 0.115));
     const faixa = Math.round(faixaBase * (1 + 0.24 * extras.length)); // linhas a mais, sem encolher o título
     const [saidaImg, g] = folha(largura, altura + faixa);
     g.drawImage(canvas, 0, 0);
     definirNitidez(anterior);
+    // As medidas ligadas entram na imagem, do mesmo jeito que estão na tela
+    if (cotasImg.length) {
+      const k = largura / W;
+      g.save();
+      g.scale(k, k);
+      g.lineCap = "round";
+      for (const { x1, y1, x2, y2, tx, ty, texto } of cotasImg) {
+        const L = Math.hypot(x2 - x1, y2 - y1), nx = (-(y2 - y1) / L) * 6, ny = ((x2 - x1) / L) * 6;
+        const tracar = () => { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.moveTo(x1 - nx, y1 - ny); g.lineTo(x1 + nx, y1 + ny); g.moveTo(x2 - nx, y2 - ny); g.lineTo(x2 + nx, y2 + ny); g.stroke(); };
+        g.strokeStyle = "rgba(255,255,255,.92)"; g.lineWidth = 4; tracar();
+        g.strokeStyle = "#14202e"; g.lineWidth = 1.6; tracar();
+        g.font = "700 12.5px 'DM Sans', Arial, sans-serif";
+        const lw = g.measureText(texto).width + 14;
+        g.fillStyle = "#fff"; g.strokeStyle = "rgba(20,32,46,.25)"; g.lineWidth = 1;
+        g.beginPath(); if (g.roundRect) g.roundRect(tx - lw / 2, ty - 11, lw, 22, 11); else g.rect(tx - lw / 2, ty - 11, lw, 22); g.fill(); g.stroke(); // roundRect: só iOS 16+
+        g.fillStyle = "#14202e"; g.textAlign = "center"; g.textBaseline = "middle";
+        g.fillText(texto, tx, ty + 0.5);
+      }
+      g.restore();
+      g.textAlign = "left";
+    }
     pedirQuadro(3);
 
     g.fillStyle = "#0B0B0D";
@@ -1870,15 +2067,32 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     const u = faixaBase / 150;
     const base = altura + faixa * 0.5;
 
-    // Marca à direita; o texto à esquerda encolhe se a imagem for estreita.
+    // Marca à direita, com o slogan e o WhatsApp embaixo (alinhados à direita); o texto à esquerda encolhe se a imagem for estreita.
     g.textBaseline = "middle";
-    g.font = `700 ${Math.round(34 * u)}px 'Playfair Display', Georgia, serif`;
+    const fonteMarca = `700 ${Math.round(34 * u)}px 'Playfair Display', Georgia, serif`;
+    const fonteSlogan = `600 ${Math.round(19 * u)}px 'DM Sans', Arial, sans-serif`;
+    const fonteWhats = `700 ${Math.round(21 * u)}px 'DM Sans', Arial, sans-serif`;
+    const textoWhats = whatsapp ? `WhatsApp ${whatsapp}` : "";
     const parte1 = "Gôndolas ", parte2 = "Suprema";
-    const lm = g.measureText(parte1).width + g.measureText(parte2).width;
-    g.fillStyle = "#ECEDF1";
-    g.fillText(parte1, largura - margem - lm, base);
+    g.font = fonteMarca;
+    const larguraMarca = g.measureText(parte1).width + g.measureText(parte2).width;
+    g.font = fonteSlogan;
+    const larguraSlogan = slogan ? g.measureText(slogan).width : 0;
+    g.font = fonteWhats;
+    const larguraWhats = textoWhats ? g.measureText(textoWhats).width : 0;
+    const lm = Math.max(larguraMarca, larguraSlogan, larguraWhats);
+    const linhasDireita = 1 + (slogan ? 1 : 0) + (textoWhats ? 1 : 0);
+    const passoDireita = faixaBase * 0.24;
+    let yDireita = base - ((linhasDireita - 1) / 2) * passoDireita - (linhasDireita > 1 ? faixaBase * 0.02 : 0);
+    g.textAlign = "right";
+    g.font = fonteMarca;
     g.fillStyle = "#F5A623";
-    g.fillText(parte2, largura - margem - g.measureText(parte2).width, base);
+    g.fillText(parte2, largura - margem, yDireita);
+    g.fillStyle = "#ECEDF1";
+    g.fillText(parte1, largura - margem - g.measureText(parte2).width, yDireita);
+    if (slogan) { yDireita += passoDireita; g.font = fonteSlogan; g.fillStyle = "#F5A623"; g.fillText(slogan, largura - margem, yDireita); }
+    if (textoWhats) { yDireita += passoDireita; g.font = fonteWhats; g.fillStyle = "#FFFFFF"; g.fillText(textoWhats, largura - margem, yDireita); }
+    g.textAlign = "left";
 
     const espaco = largura - margem * 2 - lm - margem;
     const caber = (texto, tam, peso) => {
@@ -1927,7 +2141,7 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     canvas.removeEventListener("webglcontextlost", aoPerderContexto);
     canvas.removeEventListener("webglcontextrestored", aoRecuperarContexto);
     controles.dispose();
-    [...rotulosModulo, ...rotulosMpp, ...Object.values(rotulosParede).flat(), tagLado].forEach((el) => el.remove());
+    [...rotulosModulo, ...rotulosMpp, ...Object.values(rotulosParede).flat(), tagLado, camadaCotas].forEach((el) => el.remove());
     const materiais = new Set(), geometrias = new Set();
     const coletar = (o) => o.traverse((n) => {
       if (n.geometry) geometrias.add(n.geometry);
@@ -1948,5 +2162,5 @@ export function criarProjeto3D({ canvas, camadaRotulos, compacto = false, semMov
     renderer.forceContextLoss?.();
   }
 
-  return { configurar, irPara, verLado, verParede, mostrarRotulos, gerarImagem, andar, sairAndar, joystick, destruir };
+  return { configurar, irPara, verLado, verParede, mostrarRotulos, mostrarMedidas, gerarImagem, andar, sairAndar, joystick, destruir };
 }

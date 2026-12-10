@@ -13931,6 +13931,7 @@ const PROJETO_VISTAS = [
   { key: "frente", nome: "Frente" },
   { key: "corredor", nome: "Corredor" },
   { key: "giro", nome: "Girar" },
+  { key: "planta", nome: "Planta" },
 ];
 // Parede do mini porta palete ao escolher "Só parede" ou "Ambos": 3 módulos em cada lado, como a gôndola abre com 4.
 const paredesMppPadrao = (c) => ({ esq: [[c, c, c]], dir: [[c, c, c]], fundo: [[c, c, c]] });
@@ -14034,11 +14035,14 @@ function ProjetoPage({ user }) {
   const [filas, setFilas] = useState(inicial.filas);
   const [vista, setVista] = useState(inicial.vista);
   const [mexeu, setMexeu] = useState(false);
+  // Medidas no 3D: só na tela (e na imagem), não mudam o projeto nem o link.
+  const [verMedidas, setVerMedidas] = useState(inicial.vista === "planta");
   const [gerando, setGerando] = useState(false);
   const [falhaImagem, setFalhaImagem] = useState(false);
   // Link para o cliente ver o 3D: cada clique gera um link novo, que abre uma vez só.
   const [linkCliente, setLinkCliente] = useState(null); // { url, copiado }
   const [gerandoLink, setGerandoLink] = useState(false);
+  const gerandoLinkRef = useRef(false);
   const [falhaLink, setFalhaLink] = useState(false);
   // Links enviados: { carregando } | { erro } | { itens }; null = janela fechada.
   const [listaLinks, setListaLinks] = useState(null);
@@ -14059,7 +14063,7 @@ function ProjetoPage({ user }) {
   // O motor carrega depois: ao abrir, usa o que estiver na tela naquele momento.
   const atual = useRef(null);
   const config = { produto, mpp, montagem, modulos, pontas, linha, cor, etiqueta, altura, filas, tipos, alturaParede, paredes, cantos, tiposParede };
-  atual.current = { ...config, vista, abrirTipos, abrirParede, abrirComprimentos, abrirParedeMpp };
+  atual.current = { ...config, vista, abrirTipos, abrirParede, abrirComprimentos, abrirParedeMpp, verMedidas };
   const timerFalha = useRef(null);
   const vistaPendente = useRef(null);
   const pedidoLimpar = useRef({ quando: 0, timer: null });
@@ -14094,6 +14098,7 @@ function ProjetoPage({ user }) {
       vistaPendente.current = null; // a cena nova já abre na vista atual
       if (!atual.current.vista) setVista("ponta"); // cena nova sempre abre numa vista pronta
       motor.current.mostrarRotulos({ centro: atual.current.abrirTipos, parede: atual.current.abrirParede, mpp: atual.current.abrirComprimentos, mppParede: atual.current.abrirParedeMpp });
+      motor.current.mostrarMedidas(atual.current.verMedidas);
       setEstado("ok");
     }).catch((e) => { console.error("Projeto 3D:", e); if (vivo) setEstado("erro"); });
     return () => {
@@ -14110,6 +14115,7 @@ function ProjetoPage({ user }) {
     if (vistaPendente.current) { motor.current.irPara(vistaPendente.current); vistaPendente.current = null; }
   }, [produto, mppTodos, montagem, modulos, pontas, linha, cor, etiqueta, altura, filas, tipos, alturaParede, paredes, cantos, tiposParede]);
   useEffect(() => { motor.current?.mostrarRotulos({ centro: abrirTipos, parede: abrirParede, mpp: abrirComprimentos, mppParede: abrirParedeMpp }); }, [abrirTipos, abrirParede, abrirComprimentos, abrirParedeMpp]);
+  useEffect(() => { motor.current?.mostrarMedidas(verMedidas); }, [verMedidas]);
   useEffect(() => {
     try { sessionStorage.setItem(PROJETO_GUARDADO, JSON.stringify({ ...config, mpp: mppTodos, vista })); } catch {}
   }, [produto, mppTodos, montagem, modulos, pontas, linha, cor, etiqueta, altura, filas, tipos, alturaParede, paredes, cantos, tiposParede, vista]);
@@ -14156,7 +14162,8 @@ function ProjetoPage({ user }) {
     vistaPendente.current = p.vista;
   };
 
-  const trocarVista = (v) => { setVista(v); motor.current?.irPara(v); };
+  // A planta baixa já abre com as medidas: sem elas, é só um desenho visto de cima.
+  const trocarVista = (v) => { setVista(v); if (v === "planta") setVerMedidas(true); motor.current?.irPara(v); };
   // Subabas: cada produto guarda a sua montagem, então trocar de uma para a outra não apaga nada.
   const trocarProduto = (v) => {
     if (v === produto) return;
@@ -14283,7 +14290,7 @@ function ProjetoPage({ user }) {
       const nomeParedeMpp = `Mini porta palete de parede · ${totalParedeMpp} ${totalParedeMpp === 1 ? "módulo" : "módulos"}`;
       const ladosMpp = [["Esquerda", "esq"], ["Direita", "dir"], ["Fundo", "fundo"]].filter(([, l]) => mpp.paredes[l].length).map(([nome, l]) => `${nome} ${mpp.paredes[l].map(w => w.length).join(" + ")}`).join(" · ");
       // No preto o número é o da inicial; a continuação mede 4 cm a menos (está no comprimento de cada parede).
-      const tamanhoParede = `Parede com ${linhaMpp.tamanho[1]} de ${medidasM.tamanhosParede} m${mpp.linha === "preta" ? " (continuação 4 cm menor)" : ""}`;
+      const tamanhoParede = `Parede com ${linhaMpp.tamanho[1]} de ${medidasM.tamanhosParede} m${mpp.linha === "preta" && Object.values(mpp.paredes).some(lado => lado.some(w => w.length > 1)) ? " (continuação 4 cm menor)" : ""}`;
       const textos = {
         titulo: comCentroMpp ? tituloCentro : `${nomeParedeMpp} · ${mpp.niveis} níveis`,
         extras: comCentroMpp
@@ -14324,7 +14331,9 @@ function ProjetoPage({ user }) {
     }
   };
   const gerarLink = async () => {
-    if (gerandoLink) return;
+    // Ref e não só estado: dois toques no mesmo instante passariam pelos dois e criariam dois links.
+    if (gerandoLinkRef.current) return;
+    gerandoLinkRef.current = true;
     setGerandoLink(true);
     setFalhaLink(false);
     try {
@@ -14341,6 +14350,7 @@ function ProjetoPage({ user }) {
       console.error("Link do Projeto:", e);
       setFalhaLink(true);
     } finally {
+      gerandoLinkRef.current = false;
       setGerandoLink(false);
     }
   };
@@ -14409,7 +14419,8 @@ function ProjetoPage({ user }) {
     setFalhaImagem(false);
     try {
       const { nome, ...textos } = textosDoProjeto();
-      const blob = await motor.current.gerarImagem(textos);
+      // Na faixa da imagem: o WhatsApp de quem gerou (quem recebe a imagem encaminhada sabe com quem falar) e o slogan.
+      const blob = await motor.current.gerarImagem({ ...textos, whatsapp: getVendedorTelefone(user), slogan: "Você só paga depois de montado" });
       const arquivo = new File([blob], nome, { type: "image/jpeg" });
       // No celular abre o compartilhar, com WhatsApp e "Salvar imagem"; no computador, baixa o arquivo.
       if (window.matchMedia?.("(pointer: coarse)").matches && navigator.canShare?.({ files: [arquivo] })) {
@@ -14673,7 +14684,15 @@ function ProjetoPage({ user }) {
             <CamadaPasseio andando={andando} toque={toque} motor={motor} focoAoSair={andarRef} />
           </div>
           <div role="group" aria-label="Ver de" style={{ ...caixaOpcoes, gridAutoColumns: "auto", marginTop: 8, background: COLORS.surface }}>
-            {PROJETO_VISTAS.map(v => <button key={v.key} aria-pressed={vista === v.key} onClick={() => trocarVista(v.key)} style={{ ...opcao(vista === v.key), height: tocavel ? 42 : 38, fontSize: isMobile ? 12.5 : 13 }}>{v.nome}</button>)}
+            {PROJETO_VISTAS.map(v => <button key={v.key} aria-pressed={vista === v.key} onClick={() => trocarVista(v.key)} style={{ ...opcao(vista === v.key), height: tocavel ? 42 : 38, fontSize: isMobile ? 12 : 13, padding: isMobile ? "0 2px" : "0 4px" }}>{v.nome}</button>)}
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 6 }}>
+            {[["medidas", "Medidas", verMedidas, setVerMedidas]].map(([k, n, ligado, mudar]) => (
+              <label key={k} style={{ display: "inline-flex", alignItems: "center", gap: 8, height: tocavel ? 40 : 34, padding: "0 12px 0 10px", borderRadius: 10, border: `1px solid ${ligado ? COLORS.orange : COLORS.border}`, background: COLORS.surface, color: COLORS.text, fontSize: 13, fontWeight: 600, fontFamily: fonte, cursor: "pointer", userSelect: "none", WebkitTapHighlightColor: "transparent" }}>
+                <input type="checkbox" checked={ligado} onChange={e => mudar(e.target.checked)} style={{ width: 17, height: 17, margin: 0, accentColor: COLORS.orange, cursor: "pointer" }} />
+                {n}
+              </label>
+            ))}
           </div>
         </div>
 
