@@ -1833,6 +1833,9 @@ const mesBRT = (dataStr) => {
   return brt.toISOString().slice(0, 7);
 };
 const genId = () => Math.random().toString(36).substr(2, 9);
+// Número do orçamento mostrado na tela e no PDF: sequencial (coluna `numero`, 14-dez-2026).
+// O `id` de letras continua sendo a chave interna (comissões, links); só deixa de aparecer.
+const numOrc = (o) => (o && o.numero != null && o.numero !== "") ? String(o.numero) : String(o?.id || "").slice(0, 6).toUpperCase();
 // Casamento venda↔lead pelo telefone (aba Leads e Painel). 48 99130-8888 é o celular do Ale:
 // ele usa para testar a Mariana e coloca no orçamento quando o cliente não tem número.
 // Esse número nunca liga orçamento a lead pelo telefone (o vínculo pelo botão Vincular continua valendo).
@@ -4422,7 +4425,7 @@ function Orders({ user, setPage, setCart, clientData, setEditingOrderId, setEdit
       });
       if (data) {
         setOrders(data.map(o => ({
-          id: o.id, date: o.data, total: o.total, frete: o.frete, comissao: o.comissao || 0, notes: o.notes, anotacoes: o.anotacoes || "", status: o.status, items: o.items, vendedor: o.vendedor_nome,
+          id: o.id, numero: o.numero, date: o.data, total: o.total, frete: o.frete, comissao: o.comissao || 0, notes: o.notes, anotacoes: o.anotacoes || "", status: o.status, items: o.items, vendedor: o.vendedor_nome,
           vendedorId: o.vendedor_id, comissaoPaga: !!o.comissao_paga,
           // Sem este campo o editor abria com desconto 0 e o "Salvar" apagava o desconto do orcamento.
           desconto: Number(o.desconto) || 0,
@@ -4484,7 +4487,7 @@ function Orders({ user, setPage, setCart, clientData, setEditingOrderId, setEdit
       const baseAntiga = Math.max(0, subtotalAntigo - descAtual);
       const pctMarkup = baseAntiga > 0 ? (Number(o.comissao) || 0) / baseAntiga : 0;
       setEditingOrderInfo({
-        num: orderId.slice(0, 6).toUpperCase(),
+        num: numOrc(o),
         empresa: o.client?.empresa || o.vendedor || "",
         qtdItens: (o.items || []).length,
         totalAtual: Number(o.total) || 0,
@@ -4501,7 +4504,7 @@ function Orders({ user, setPage, setCart, clientData, setEditingOrderId, setEdit
   const buildPdfHtml = (order) => {
     const cd = order.client || clientData || {};
     return buildPdfPage({
-      orderNum: order.id.slice(0, 6).toUpperCase(),
+      orderNum: numOrc(order),
       date: new Date(order.date).toLocaleDateString("pt-BR"),
       clientName: cd.responsavel || user.name, clientCompany: cd.empresa || user.company, clientPhone: cd.telefone || user.phone || "",
       clientCnpj: cd.cnpj, clientEndereco: cd.endereco && cd.cidade ? `${cd.endereco}${cd.bairro ? `, ${cd.bairro}` : ""} — ${cd.cidade}${cd.estado ? `/${cd.estado}` : ""}` : "",
@@ -4521,7 +4524,7 @@ function Orders({ user, setPage, setCart, clientData, setEditingOrderId, setEdit
   const showPdf = (order) => {
     const cd = order.client || clientData || {};
     setPdfHtml(buildPdfHtml(order));
-    setPdfTitle(cd.empresa || user.name || order.id.slice(0, 6));
+    setPdfTitle(cd.empresa || user.name || numOrc(order));
     setPdfOrder(order);
   };
 
@@ -4535,7 +4538,7 @@ function Orders({ user, setPage, setCart, clientData, setEditingOrderId, setEdit
     const cd = o.client || clientData || {};
     try {
       const result = await sharePDFWhatsApp({
-        orderNum: o.id.slice(0, 6).toUpperCase(),
+        orderNum: numOrc(o),
         date: new Date(o.date).toLocaleDateString("pt-BR"),
         client: cd,
         items: o.items, total: o.total, notes: o.notes,
@@ -4725,7 +4728,7 @@ function Orders({ user, setPage, setCart, clientData, setEditingOrderId, setEdit
       const alvo = [
         o.client?.empresa, o.client?.responsavel,
         o.client?.cidade, o.client?.cnpj,
-        o.id, (o.id || "").slice(0, 6),
+        o.id, (o.id || "").slice(0, 6), String(o.numero ?? ""),
       ].filter(Boolean).join(" ").toLowerCase();
       if (!alvo.includes(buscaNorm)) return false;
     }
@@ -5459,7 +5462,7 @@ function Orders({ user, setPage, setCart, clientData, setEditingOrderId, setEdit
                         // entra direto nesta edição (com a margem/frete/desconto daqui) e volta para esta tela.
                         // Nada vai pro banco até o "Salvar Alterações".
                         if (!setEditDraft) { addMoreItems(o.id); return; }
-                        setEditDraft({ orderId: o.id, num: o.id.slice(0, 6).toUpperCase(), empresa: editClient.empresa || "",
+                        setEditDraft({ orderId: o.id, num: numOrc(o), empresa: editClient.empresa || "",
                           items: editItems, frete: editFrete, desconto: editDesconto, markup: editMarkup, notes: editNotes,
                           client: editClient, cnpjConsultado: ultimoCnpjConsultadoRef.current, novos: 0 });
                         setEditingOrderId(null); setEditingOrderInfo(null);
@@ -7047,7 +7050,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
     const [m, o] = await Promise.all([
       buscarTudo((de, ate) => supabase.from("mariana_leads").select("*").order("criado_em", { ascending: false }).order("id").range(de, ate)),
       // Cada um lê os orçamentos que a RLS libera (o vendedor, só os dele).
-      buscarTudo((de, ate) => supabase.from("orcamentos").select("id, cliente_telefone, cliente_empresa, cliente_responsavel, cliente_estado, cliente_cidade, vendedor_id, status, total, data, data_entrega, fechado_em, lead_id, vinculo_lead_recusado_em, numero_pedido").order("id").range(de, ate)),
+      buscarTudo((de, ate) => supabase.from("orcamentos").select("id, cliente_telefone, cliente_empresa, cliente_responsavel, cliente_estado, cliente_cidade, vendedor_id, status, total, data, data_entrega, fechado_em, lead_id, vinculo_lead_recusado_em, numero_pedido, numero").order("id").range(de, ate)),
     ]);
     if (silencioso && (m.error || o.error)) return;
     if (m.error) setErro(m.error.message); else setMariana(m.data || []);
@@ -7066,12 +7069,12 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
         // RS do Ale é particular: casa com o lead, mas sem mostrar valor/cliente p/ os outros
         const oculto = isOrcamentoRsOculto(r) && !verRs;
         const cliente = oculto ? "" : String(r.cliente_empresa || r.cliente_responsavel || "").trim();
-        if (!oculto) lista0.push({ id: r.id, ts, status: String(r.status || ""), total: Number(r.total) || 0, cliente, responsavel: String(r.cliente_responsavel || "").trim(), telefone: r.cliente_telefone || "", leadId, entrega: r.data_entrega || "", fechadoEm: r.fechado_em || "", vendedorId: r.vendedor_id || "", cidade: String(r.cliente_cidade || "").trim(), recusado: !!r.vinculo_lead_recusado_em });
+        if (!oculto) lista0.push({ id: r.id, numero: r.numero, ts, status: String(r.status || ""), total: Number(r.total) || 0, cliente, responsavel: String(r.cliente_responsavel || "").trim(), telefone: r.cliente_telefone || "", leadId, entrega: r.data_entrega || "", fechadoEm: r.fechado_em || "", vendedorId: r.vendedor_id || "", cidade: String(r.cliente_cidade || "").trim(), recusado: !!r.vinculo_lead_recusado_em });
         // entrega/fechadoEm: só p/ saber em que MÊS a venda caiu (aba Vendas)
         const datas = { entrega: r.data_entrega || "", fechadoEm: r.fechado_em || "" };
         const item = oculto
           ? { id: "", ts, status: String(r.status || ""), total: 0, vendedorId: "", cliente: "", oculto, leadId, ...datas } // status fica só p/ saber se virou venda; não é exibido
-          : { id: r.id, ts, status: String(r.status || ""), total: Number(r.total) || 0, vendedorId: r.vendedor_id, cliente, oculto, leadId, ...datas };
+          : { id: r.id, numero: r.numero, ts, status: String(r.status || ""), total: Number(r.total) || 0, vendedorId: r.vendedor_id, cliente, oculto, leadId, ...datas };
         // Ligado a um lead: conta SÓ para ele (não entra no casamento por telefone).
         if (leadId != null) { (porLead.get(leadId) || porLead.set(leadId, []).get(leadId)).push(item); return; }
         if (f.length !== 8) return;
@@ -7843,7 +7846,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
               {(sugMais ? sugestoesVinculo : sugestoesVinculo.slice(0, 8)).map(({ o, cands }) => (
                 <div key={o.id} style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: 12 }}>
                   <div style={{ fontSize: 13, color: COLORS.text, marginBottom: 8 }}>
-                    <b>Venda #{String(o.id).slice(0, 6).toUpperCase()}</b> · {o.cliente || o.responsavel || "—"}{o.cidade ? ` · ${o.cidade}` : ""} · <b style={{ color: COLORS.success }}>{fmtMoney(o.total)}</b> · {new Date(dataVenda(o)).toLocaleDateString("pt-BR")} · {nomeVendedor(o.vendedorId)}
+                    <b>Venda #{numOrc(o)}</b> · {o.cliente || o.responsavel || "—"}{o.cidade ? ` · ${o.cidade}` : ""} · <b style={{ color: COLORS.success }}>{fmtMoney(o.total)}</b> · {new Date(dataVenda(o)).toLocaleDateString("pt-BR")} · {nomeVendedor(o.vendedorId)}
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     {cands.map(({ l, prova, dias }) => (
@@ -7908,7 +7911,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 16, fontWeight: 700, color: COLORS.text }}>🏆 {nomeV}</div>
                   <div style={{ fontSize: 12.5, color: COLORS.textMuted, marginTop: 3, display: "flex", flexWrap: "wrap", gap: "4px 10px", alignItems: "center" }}>
-                    {v && !v.oculto && <span>#{String(v.id).slice(0, 6).toUpperCase()}{v.cliente ? ` · ${v.cliente}` : ""}</span>}
+                    {v && !v.oculto && <span>#{numOrc(v)}{v.cliente ? ` · ${v.cliente}` : ""}</span>}
                     {v && <span>fechou em {new Date(dataVenda(v)).toLocaleDateString("pt-BR")}{!v.oculto ? ` · por ${nomeVendedor(v.vendedorId)}` : ""}</span>}
                     {l.consultor && <span>lead do {l.consultor}</span>}
                     {v && !v.oculto && chip(v.status, corOrcStatus[v.status] || COLORS.success)}
@@ -8000,7 +8003,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
                 if (!o) return null;
                 return (
                   <div style={{ marginTop: 6, fontSize: 13, color: COLORS.textMuted, background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: "8px 12px" }}>
-                    📋 Já tem orçamento{o.oculto ? "" : <> <b style={{ color: COLORS.text }}>#{String(o.id).slice(0, 6).toUpperCase()}</b> · {fmtMoney(o.total)} · {new Date(o.ts).toLocaleDateString("pt-BR")} · {o.status || "—"}</>}
+                    📋 Já tem orçamento{o.oculto ? "" : <> <b style={{ color: COLORS.text }}>#{numOrc(o)}</b> · {fmtMoney(o.total)} · {new Date(o.ts).toLocaleDateString("pt-BR")} · {o.status || "—"}</>}
                   </div>
                 );
               })()}
@@ -8013,7 +8016,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
                 <div style={{ marginTop: 6, background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderLeft: `3px solid ${corOrcStatus[u.status] || AZUL}`, borderRadius: 8, padding: "10px 12px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
                     <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.textDim, textTransform: "uppercase", letterSpacing: 0.4 }}>
-                      📋 Orçamento #{String(u.id || "").slice(0, 6).toUpperCase()}{orcs.length > 1 ? ` · +${orcs.length - 1} outro${orcs.length > 2 ? "s" : ""}` : ""}
+                      📋 Orçamento #{numOrc(u)}{orcs.length > 1 ? ` · +${orcs.length - 1} outro${orcs.length > 2 ? "s" : ""}` : ""}
                     </div>
                     <div style={{ fontSize: 17, fontWeight: 800, color: COLORS.text, fontVariantNumeric: "tabular-nums" }}>{fmtMoney(u.total)}</div>
                   </div>
@@ -8128,12 +8131,12 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
                         <button key={m} onClick={() => { setDesistindo(null); desistirLead(l, m, emRetorno ? u : null); }} style={{ padding: "6px 12px", borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: "pointer", background: COLORS.surface, color: COLORS.text, border: `1px solid ${COLORS.danger}66` }}>{m}</button>
                       ))}
                       <button onClick={() => setDesistindo(null)} style={{ padding: "6px 10px", borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer", background: "none", color: COLORS.textMuted, border: "none" }}>Cancelar</button>
-                      {emRetorno && u && !u.oculto && <span style={{ flexBasis: "100%", fontSize: 11.5, color: COLORS.textDim }}>O orçamento #{String(u.id).slice(0, 6).toUpperCase()} vai junto pra “Desistiu” (ou “Fechou Concorrência”) na aba Orçamentos.</span>}
+                      {emRetorno && u && !u.oculto && <span style={{ flexBasis: "100%", fontSize: 11.5, color: COLORS.textDim }}>O orçamento #{numOrc(u)} vai junto pra “Desistiu” (ou “Fechou Concorrência”) na aba Orçamentos.</span>}
                     </div>
                   ) : fechando === l.id && u ? (
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", background: COLORS.success + "12", border: `1px solid ${COLORS.success}55`, borderRadius: 8, padding: 10 }}>
                       <span style={{ flexBasis: "100%", fontSize: 13, color: COLORS.text }}>
-                        Confirmar a venda? O orçamento <b>#{String(u.id).slice(0, 6).toUpperCase()}</b> ({fmtMoney(u.total)}) vai pra <b>“Fazer Pedido”</b> na aba Orçamentos e o lead vai pra etapa 4.
+                        Confirmar a venda? O orçamento <b>#{numOrc(u)}</b> ({fmtMoney(u.total)}) vai pra <b>“Fazer Pedido”</b> na aba Orçamentos e o lead vai pra etapa 4.
                       </span>
                       <button onClick={() => fecharVenda(l, u)} style={{ padding: "8px 14px", borderRadius: 8, fontSize: 13, fontWeight: 800, cursor: "pointer", background: COLORS.success, color: "#000", border: "none" }}>✅ Sim, fechou</button>
                       <button onClick={() => setFechando(null)} style={{ padding: "8px 10px", borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer", background: "none", color: COLORS.textMuted, border: "none" }}>Cancelar</button>
@@ -8163,7 +8166,7 @@ function LeadsPage({ user, setClientData, setPage, setLeadContexto, setLeadOrige
                     const linha = (o, ligado) => (
                       <div key={o.id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between", padding: "8px 10px", borderRadius: 8, background: COLORS.surface, border: `1px solid ${COLORS.border}` }}>
                         <span style={{ fontSize: 13, color: COLORS.text }}>
-                          <b>#{String(o.id).slice(0, 6).toUpperCase()}</b> · {o.cliente || "—"} · {fmtMoney(o.total)} · {new Date(o.ts).toLocaleDateString("pt-BR")} · <span style={{ color: ehVenda(o.status) ? COLORS.success : COLORS.textMuted, fontWeight: 600 }}>{o.status || "—"}</span>
+                          <b>#{numOrc(o)}</b> · {o.cliente || "—"} · {fmtMoney(o.total)} · {new Date(o.ts).toLocaleDateString("pt-BR")} · <span style={{ color: ehVenda(o.status) ? COLORS.success : COLORS.textMuted, fontWeight: 600 }}>{o.status || "—"}</span>
                           {!ligado && o.leadId != null && <span style={{ color: COLORS.textDim }}> · ligado a outro lead</span>}
                         </span>
                         <button disabled={vincSalvando} onClick={() => vincularOrc(o.id, ligado ? null : Number(l.id))}
@@ -8380,7 +8383,7 @@ function AdminPage({ user }) {
         // mesmo se o proprio Ale estiver na ADM (ele ve esses na aba Orcamentos).
         const visiveis = data.filter(o => !isOrcamentoRsOculto(o));
         setAllOrders(visiveis.map(o => ({
-          id: o.id, date: o.data, total: o.total, frete: o.frete, comissao: o.comissao || 0, notes: o.notes, status: o.status, items: o.items,
+          id: o.id, numero: o.numero, date: o.data, total: o.total, frete: o.frete, comissao: o.comissao || 0, notes: o.notes, status: o.status, items: o.items,
           vendedor: o.vendedor_nome, vendedorId: o.vendedor_id,
           temperatura: o.temperatura || null,
           vendaEmpresaRecebedora: o.venda_empresa_recebedora || null,
@@ -8542,7 +8545,7 @@ function AdminPage({ user }) {
   const abrirClienteNF = (o) => {
     const c = o.client || {};
     setClienteNFMsg({ tipo: "", texto: "" });
-    setClienteNF({ id: o.id, num: String(o.id).slice(0, 6).toUpperCase(),
+    setClienteNF({ id: o.id, num: numOrc(o),
       empresa: c.empresa || "", cnpj: c.cnpj ? formatarCnpjOuCpf(c.cnpj) : "", responsavel: c.responsavel || "", telefone: c.telefone ? formatarCelular(c.telefone) : "",
       email: c.email || "", endereco: c.endereco || "", numero: c.numero || "", bairro: c.bairro || "", cep: c.cep || "",
       cidade: c.cidade || "", estado: c.estado || "", ie: c.ie || "" });
@@ -8665,7 +8668,7 @@ function AdminPage({ user }) {
     if (buscaNorm) {
       const alvo = [
         o.client?.empresa, o.client?.responsavel, o.vendedor,
-        o.client?.cidade, o.id, (o.id || "").slice(0, 6),
+        o.client?.cidade, o.id, (o.id || "").slice(0, 6), String(o.numero ?? ""),
       ].filter(Boolean).join(" ").toLowerCase();
       if (!alvo.includes(buscaNorm)) return false;
     }
@@ -8706,7 +8709,7 @@ function AdminPage({ user }) {
   const buildPdfHtmlAdm = (order) => {
     const cd = order.client || {};
     return buildPdfPage({
-      orderNum: order.id.slice(0, 6).toUpperCase(),
+      orderNum: numOrc(order),
       date: new Date(order.date).toLocaleDateString("pt-BR"),
       clientName: cd.responsavel || "", clientCompany: cd.empresa || "", clientPhone: cd.telefone || "",
       clientCnpj: cd.cnpj, clientEndereco: cd.endereco && cd.cidade ? `${cd.endereco}${cd.bairro ? `, ${cd.bairro}` : ""} — ${cd.cidade}${cd.estado ? `/${cd.estado}` : ""}` : "",
@@ -8722,7 +8725,7 @@ function AdminPage({ user }) {
   const showPdfAdm = (order) => {
     const cd = order.client || {};
     setPdfHtmlAdm(buildPdfHtmlAdm(order));
-    setPdfTitleAdm(cd.empresa || cd.responsavel || order.id.slice(0, 6).toUpperCase());
+    setPdfTitleAdm(cd.empresa || cd.responsavel || numOrc(order));
     setPdfOrderAdm(order);
     setPdfDownloadMsg(null);
   };
@@ -8735,7 +8738,7 @@ function AdminPage({ user }) {
     try {
       const cd = o.client || {};
       const doc = await generatePDF({
-        orderNum: o.id.slice(0, 6).toUpperCase(),
+        orderNum: numOrc(o),
         date: new Date(o.date).toLocaleDateString("pt-BR"),
         client: cd,
         items: o.items, total: o.total, notes: o.notes,
@@ -8745,7 +8748,7 @@ function AdminPage({ user }) {
         incluirParcelamento: false,
         incluirCartao: false,
       });
-      const nomeArq = (cd.empresa || o.id.slice(0, 6)).replace(/[^a-zA-Z0-9À-ɏ]/g, "-").replace(/-+/g, "-");
+      const nomeArq = (cd.empresa || numOrc(o)).replace(/[^a-zA-Z0-9À-ɏ]/g, "-").replace(/-+/g, "-");
       doc.save(`orcamento-${nomeArq}.pdf`);
       setPdfDownloadMsg("PDF salvo na pasta de Downloads.");
     } catch (e) {
@@ -9405,7 +9408,7 @@ function AdminPage({ user }) {
             <div key={o.id} style={{ background: COLORS.card, border: `1px solid ${COLORS.border}`, boxShadow: CARD_GLOW, borderRadius: 10, overflow: "hidden" }}>
               <div onClick={() => showPdfAdm(o)} title="Clique para ver o orçamento em PDF" style={{ padding: "14px 16px", cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                 <div>
-                  <div style={{ color: COLORS.textDim, fontSize: 11, fontFamily: "'DM Sans', sans-serif" }}>#{o.id.slice(0, 6).toUpperCase()} · {new Date(o.date).toLocaleDateString("pt-BR")} · {o.items?.length || 0} itens</div>
+                  <div style={{ color: COLORS.textDim, fontSize: 11, fontFamily: "'DM Sans', sans-serif" }}>#{numOrc(o)} · {new Date(o.date).toLocaleDateString("pt-BR")} · {o.items?.length || 0} itens</div>
                   <div style={{ color: COLORS.text, fontSize: 13, fontWeight: 600, fontFamily: "'DM Sans', sans-serif", marginTop: 2, display: "inline-flex", alignItems: "center", gap: 5 }}>{o.client?.empresa || "Sem empresa"} <span style={{ fontSize: 11 }}>📄</span></div>
                   <div style={{ color: COLORS.textMuted, fontSize: 11, fontFamily: "'DM Sans', sans-serif" }}>Vendedor: <strong style={{ color: COLORS.accent }}>{o.vendedor}</strong>{o.client?.cidade ? " · " + o.client.cidade + (o.client.estado ? "/" + o.client.estado : "") : ""}</div>
                   {o.client?.telefone && (() => {

@@ -127,7 +127,7 @@ async function buscarTomadorPorCnpj(cnpjLimpo) {
 // comissão) — RRE Máquinas no caso padrão, ou outro CNPJ customizado.
 // Se vier `observacao` opcional, anexa "OBS: ..." em linha separada.
 function montarDiscriminacao(ordem, tomador, observacao) {
-  const numero = ordem.numero_pedido || ordem.id?.slice(0, 6).toUpperCase() || "—";
+  const numero = ordem.numero_pedido || ordem.numero || ordem.id?.slice(0, 6).toUpperCase() || "—";
   const cliente = tomador?.razao_social || "—";
   const base = `NF ${numero} - Cliente ${cliente}`;
   const obs = String(observacao || "").trim();
