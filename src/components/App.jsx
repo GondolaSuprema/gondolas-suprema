@@ -2210,31 +2210,32 @@ function Nav({ page, setPage, user, onLogout, cartCount }) {
 
   return (
     <>
-      <nav style={{ background: COLORS.surface, borderBottom: `1px solid ${COLORS.border}`, padding: "0 24px", display: "flex", alignItems: "center", justifyContent: "space-between", height: 60, position: "sticky", top: 0, zIndex: 100 }}>
+      {/* Computador: 3 colunas (logo | abas no CENTRO da tela | usuário), pedido do Ale 15-dez-2026. Celular: igual antes. */}
+      <nav style={{ background: COLORS.surface, borderBottom: `1px solid ${COLORS.border}`, padding: "0 24px", height: 60, position: "sticky", top: 0, zIndex: 100, alignItems: "center", gap: 16, ...(user && !isMobile ? { display: "grid", gridTemplateColumns: "1fr auto 1fr" } : { display: "flex", justifyContent: "space-between" }) }}>
         <div style={{ display: "flex", alignItems: "center", gap: 20, minWidth: 0, flex: 1 }}>
           {/* Logo oficial sem fundo (Ale, 15-dez-2026), versão para fundo escuro: "Gôndolas" em branco */}
           <div onClick={() => setPage("client")} title="Gôndolas Suprema" style={{ cursor: "pointer", flexShrink: 0, display: "inline-flex", alignItems: "center" }}>
             <img src="/logo-topo.png" alt="Gôndolas Suprema" width={54} height={50} style={{ height: 50, width: "auto", display: "block" }} />
           </div>
-          {/* Desktop: menu horizontal */}
-          {user && !isMobile && (
-            <div style={{ display: "flex", gap: 2 }}>
-              {tabs.map(i => (
-                <button key={i.k} onClick={() => setPage(i.k)} style={{ background: page === i.k ? COLORS.orange + "18" : "transparent", color: page === i.k ? COLORS.orange : COLORS.textMuted, border: "none", padding: "7px 12px", borderRadius: 7, cursor: "pointer", fontSize: 13, fontWeight: 500, fontFamily: "'DM Sans', sans-serif", display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  {i.l}
-                  {i.k === "agenda" && agendaAlerta > 0 && (
-                    <span style={{ background: COLORS.danger, color: "#fff", fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 10, lineHeight: 1.5, minWidth: 16, textAlign: "center" }}>{agendaAlerta}</span>
-                  )}
-                </button>
-              ))}
-            </div>
-          )}
           {/* Mobile: nome da aba ativa */}
           {user && isMobile && activeTab && (
             <div style={{ color: COLORS.orange, fontSize: 14, fontWeight: 700, fontFamily: "'DM Sans', sans-serif", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{activeTab.l}</div>
           )}
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        {/* Desktop: menu horizontal */}
+        {user && !isMobile && (
+          <div style={{ display: "flex", gap: 2, justifyContent: "center" }}>
+            {tabs.map(i => (
+              <button key={i.k} onClick={() => setPage(i.k)} style={{ background: page === i.k ? COLORS.orange + "18" : "transparent", color: page === i.k ? COLORS.orange : COLORS.textMuted, border: "none", padding: "7px 12px", borderRadius: 7, cursor: "pointer", fontSize: 13, fontWeight: 500, fontFamily: "'DM Sans', sans-serif", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                {i.l}
+                {i.k === "agenda" && agendaAlerta > 0 && (
+                  <span style={{ background: COLORS.danger, color: "#fff", fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 10, lineHeight: 1.5, minWidth: 16, textAlign: "center" }}>{agendaAlerta}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+        <div style={{ display: "flex", alignItems: "center", gap: 10, justifyContent: "flex-end" }}>
           {user ? (
             <>
               {!isMobile && (
