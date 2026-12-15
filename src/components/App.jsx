@@ -9235,7 +9235,7 @@ function Contador({ valor, formato }) {
 const ARENA_TITULOS = { produtos: "Gôndolas × Mini Porta Palete", consultores: "Vendas por consultor", meses: "Faturamento mês a mês", vendedores: "Faturamento por vendedor" };
 const ARENA_LEGENDA = {
   produtos: (m, a, compacto) => `R$ vendido por linha de produto, mês da entrega · ${compacto ? "últimos 6 meses" : "mês a mês"} até ${m}/${a}`,
-  consultores: (m, a) => `${m}/${a}: todas as vendas concluídas de cada consultor, com os leads e orçamentos dele`,
+  consultores: (m, a) => `${m}/${a}: vendas concluídas, orçamentos feitos no sistema e leads de cada consultor`,
   meses: (m, a) => `Vendas concluídas por mês da entrega · até ${m}/${a}`,
   vendedores: () => "Bloco cheio = realizado no mês · vidro = meta",
 };
@@ -9898,10 +9898,12 @@ function PainelPage({ user, irPara }) {
   const ID_CONSULTOR = { Alessandro: "v1", Willian: "v3" };
   const idsConsultores = Object.values(ID_CONSULTOR);
   const vendasDoMes = todosOrc.filter(t => ehVendaOrc(t) && t.mesEntrega === msSel);
+  // Orçamentos = TODOS os orçamentos feitos no sistema no mês pelo vendedor, qualquer status (Ale, 15-dez-2026).
+  const orcsFeitosMes = todosOrc.filter(t => t.data.slice(0, 7) === msSel);
   const linhaConsultor = (nome, doConsultor, doVendedor) => ({
     nome,
     recebidos: leadsMes.filter(doConsultor).length,
-    orcamentos: leads.filter(l => doConsultor(l) && orcNoMes(l)).length,
+    orcamentos: orcsFeitosMes.filter(t => doVendedor(t.vendedorId)).length,
     vendas: vendasDoMes.filter(t => doVendedor(t.vendedorId)).length,
   });
   const porConsultor = CONSULTORES.filter(n => ehGestao || n === meuConsultor).map(nome => linhaConsultor(nome, l => nomeConsultor(l) === nome, id => id === ID_CONSULTOR[nome]));
@@ -10203,7 +10205,7 @@ function PainelPage({ user, irPara }) {
                       </CartaoTilt>
                     ))}
                   </div>
-                  <p style={{ ...capS, margin: "12px 0 0" }}>Tudo no mês escolhido. Vendas: todos os orçamentos "Concluído" do vendedor, pelo mês da entrega, viessem ou não de lead (pedidos do Luiz ficam fora). Leads: os que chegaram da Mariana para o consultor. Orçamentos: leads dele que receberam orçamento (pela data do orçamento); cliente com vários orçamentos conta uma vez.</p>
+                  <p style={{ ...capS, margin: "12px 0 0" }}>Tudo no mês escolhido. Vendas: todos os orçamentos "Concluído" do vendedor, pelo mês da entrega, viessem ou não de lead (pedidos do Luiz ficam fora). Orçamentos: todos os orçamentos que o vendedor fez no sistema no mês, de qualquer status (cada orçamento conta um, inclusive refeito para o mesmo cliente). Leads: os que chegaram da Mariana para o consultor.</p>
                 </>
               )}
               {vista3D === "meses" && (
