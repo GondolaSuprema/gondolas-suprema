@@ -9232,16 +9232,16 @@ function Contador({ valor, formato }) {
   return formato ? formato(v) : Math.round(v).toLocaleString("pt-BR");
 }
 
-const ARENA_TITULOS = { produtos: "Gôndolas × Mini Porta Palete", consultores: "Leads por consultor", meses: "Faturamento mês a mês", vendedores: "Faturamento por vendedor" };
+const ARENA_TITULOS = { produtos: "Gôndolas × Mini Porta Palete", consultores: "Vendas por consultor", meses: "Faturamento mês a mês", vendedores: "Faturamento por vendedor" };
 const ARENA_LEGENDA = {
   produtos: (m, a, compacto) => `R$ vendido por linha de produto, mês da entrega · ${compacto ? "últimos 6 meses" : "mês a mês"} até ${m}/${a}`,
-  consultores: (m, a) => `${m}/${a}: leads que chegaram, orçamentos e vendas de leads de cada consultor`,
+  consultores: (m, a) => `${m}/${a}: todas as vendas concluídas de cada consultor, com os leads e orçamentos dele`,
   meses: (m, a) => `Vendas concluídas por mês da entrega · até ${m}/${a}`,
   vendedores: () => "Bloco cheio = realizado no mês · vidro = meta",
 };
 const ARENA_VISTAS = [
+  { key: "consultores", nome: "Vendas por consultor" },
   { key: "produtos", nome: "Gôndolas × MPP" },
-  { key: "consultores", nome: "Consultores" },
   { key: "meses", nome: "Mês a mês" },
   { key: "vendedores", nome: "Vendedores" },
 ];
@@ -9594,7 +9594,7 @@ function PainelPage({ user, irPara }) {
   const [todosOrc, setTodosOrc] = useState([]); // todos os orçamentos (status, valor, datas) para "Dinheiro na mesa"
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState(false);
-  const [vista3D, setVista3D] = useState("produtos");
+  const [vista3D, setVista3D] = useState("consultores"); // "Vendas por consultor" abre primeiro (Ale, 15-dez-2026)
   const isMobile = useIsMobile();
   const ehAdmin = user?.role === "admin";
   // Gasto do Meta por mês (tabela meta_investimento_mensal: a regra do banco só deixa o admin ler).
@@ -9893,14 +9893,19 @@ function PainelPage({ user, irPara }) {
     { key: "orcamentos", nome: "Orçamentos", cor: "#FBBF24" },
     { key: "vendas", nome: "Vendas", cor: "#14B8A6" },
   ];
-  const linhaConsultor = (nome, doConsultor) => ({
+  // Vendas = TODAS as vendas "Concluído" do vendedor no mês da entrega (Ale, 15-dez-2026), não só as que vieram
+  // de lead da Mariana (antes dez/2026 mostrava 4 de 11). Leads e orçamentos continuam sendo os dos leads dele.
+  const ID_CONSULTOR = { Alessandro: "v1", Willian: "v3" };
+  const idsConsultores = Object.values(ID_CONSULTOR);
+  const vendasDoMes = todosOrc.filter(t => ehVendaOrc(t) && t.mesEntrega === msSel);
+  const linhaConsultor = (nome, doConsultor, doVendedor) => ({
     nome,
     recebidos: leadsMes.filter(doConsultor).length,
     orcamentos: leads.filter(l => doConsultor(l) && orcNoMes(l)).length,
-    vendas: leads.filter(l => doConsultor(l) && vendaNoMes(l)).length,
+    vendas: vendasDoMes.filter(t => doVendedor(t.vendedorId)).length,
   });
-  const porConsultor = CONSULTORES.filter(n => ehGestao || n === meuConsultor).map(nome => linhaConsultor(nome, l => nomeConsultor(l) === nome));
-  if (ehGestao) { const o = linhaConsultor("Outros", l => !CONSULTORES.includes(nomeConsultor(l))); if (o.recebidos || o.orcamentos || o.vendas) porConsultor.push(o); }
+  const porConsultor = CONSULTORES.filter(n => ehGestao || n === meuConsultor).map(nome => linhaConsultor(nome, l => nomeConsultor(l) === nome, id => id === ID_CONSULTOR[nome]));
+  if (ehGestao) { const o = linhaConsultor("Outros", l => !CONSULTORES.includes(nomeConsultor(l)), id => !idsConsultores.includes(id)); if (o.recebidos || o.orcamentos || o.vendas) porConsultor.push(o); }
 
 
   const card = { background: COLORS.card, border: `1px solid ${COLORS.border}`, boxShadow: CARD_GLOW, borderRadius: 14, padding: "16px 18px" };
@@ -9944,7 +9949,7 @@ function PainelPage({ user, irPara }) {
   };
   const aria3D = "Gráfico 3D interativo. " + ({
     produtos: "Gôndolas e Mini Porta Palete por mês: " + serie.map(s => `${s.lab} gôndolas ${fmtMoney(s.gondola)}, MPP ${fmtMoney(s.mpp)}`).join("; "),
-    consultores: `Leads por consultor em ${MES_NOMES[mes]} de ${ano}: ` + porConsultor.map(c => `${c.nome}, ${c.recebidos} leads recebidos, ${c.orcamentos} com orçamento, ${c.vendas} vendas`).join("; "),
+    consultores: `Vendas por consultor em ${MES_NOMES[mes]} de ${ano}: ` + porConsultor.map(c => `${c.nome}, ${c.vendas} vendas, ${c.recebidos} leads recebidos, ${c.orcamentos} com orçamento`).join("; "),
     meses: "Faturamento mês a mês: " + serie.map(s => `${s.lab} ${fmtMoney(s.y)}`).join(", "),
     vendedores: "Faturamento por vendedor: " + porVendedor.map(v => v.meta ? `${v.nome} ${fmtMoney(v.valor)} de ${fmtMoney(v.meta)} de meta` : `${v.nome} ${fmtMoney(v.valor)}`).join("; "),
   })[vista3D];
@@ -10198,7 +10203,7 @@ function PainelPage({ user, irPara }) {
                       </CartaoTilt>
                     ))}
                   </div>
-                  <p style={{ ...capS, margin: "12px 0 0" }}>Tudo no mês escolhido: leads que chegaram; leads que receberam orçamento (pela data do orçamento); leads que viraram venda (orçamento "Concluído", pelo mês da entrega, mesmo que o lead tenha chegado antes). Cliente com vários orçamentos conta uma vez. O orçamento liga ao lead pelo telefone ou pelo botão Vincular da aba Leads.</p>
+                  <p style={{ ...capS, margin: "12px 0 0" }}>Tudo no mês escolhido. Vendas: todos os orçamentos "Concluído" do vendedor, pelo mês da entrega, viessem ou não de lead (pedidos do Luiz ficam fora). Leads: os que chegaram da Mariana para o consultor. Orçamentos: leads dele que receberam orçamento (pela data do orçamento); cliente com vários orçamentos conta uma vez.</p>
                 </>
               )}
               {vista3D === "meses" && (
