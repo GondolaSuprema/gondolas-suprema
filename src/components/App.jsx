@@ -9240,10 +9240,10 @@ const ARENA_LEGENDA = {
   vendedores: () => "Bloco cheio = realizado no mês · vidro = meta",
 };
 const ARENA_VISTAS = [
+  { key: "vendedores", nome: "R$ por vendedor" },
   { key: "consultores", nome: "Vendas por consultor" },
   { key: "produtos", nome: "Gôndolas × MPP" },
   { key: "meses", nome: "Mês a mês" },
-  { key: "vendedores", nome: "Vendedores" },
 ];
 
 function Arena3D({ vista, aoTrocarVista, dados, aria, isMobile, cabecalho, legendaCheia, vistas = ARENA_VISTAS, semGiro = false }) {
@@ -9594,7 +9594,7 @@ function PainelPage({ user, irPara }) {
   const [todosOrc, setTodosOrc] = useState([]); // todos os orçamentos (status, valor, datas) para "Dinheiro na mesa"
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState(false);
-  const [vista3D, setVista3D] = useState("consultores"); // "Vendas por consultor" abre primeiro (Ale, 15-dez-2026)
+  const [vista3D, setVista3D] = useState("vendedores"); // "R$ por vendedor" abre primeiro, depois "Vendas por consultor" (Ale, 15-dez-2026)
   const isMobile = useIsMobile();
   const ehAdmin = user?.role === "admin";
   // Gasto do Meta por mês (tabela meta_investimento_mensal: a regra do banco só deixa o admin ler).
