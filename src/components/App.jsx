@@ -2212,8 +2212,9 @@ function Nav({ page, setPage, user, onLogout, cartCount }) {
     <>
       <nav style={{ background: COLORS.surface, borderBottom: `1px solid ${COLORS.border}`, padding: "0 24px", display: "flex", alignItems: "center", justifyContent: "space-between", height: 60, position: "sticky", top: 0, zIndex: 100 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 20, minWidth: 0, flex: 1 }}>
-          <div onClick={() => setPage("client")} style={{ cursor: "pointer", fontFamily: "'Playfair Display', serif", fontSize: 20, fontWeight: 800, whiteSpace: "nowrap" }}>
-            <span style={{ color: "#888" }}>Gôndolas</span><span style={{ color: COLORS.orange }}> Suprema</span>
+          {/* Logo oficial (Ale, 15-dez-2026) num selo branco: o fundo da arte é branco e o "Gôndolas" azul-marinho some no cabeçalho escuro */}
+          <div onClick={() => setPage("client")} title="Gôndolas Suprema" style={{ cursor: "pointer", flexShrink: 0, background: "#fff", borderRadius: 8, padding: "2px 7px", display: "inline-flex", alignItems: "center", height: 50, boxSizing: "border-box" }}>
+            <img src="/logo-topo.jpg" alt="Gôndolas Suprema" width={50} height={46} style={{ height: 46, width: "auto", display: "block" }} />
           </div>
           {/* Desktop: menu horizontal */}
           {user && !isMobile && (
