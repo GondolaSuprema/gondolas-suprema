@@ -55,16 +55,17 @@ espalhe `if` de papel pelo código.** `canAccess(user, aba)` é a única porta.
 - **gestor (Zanella)**: SEM comissões. TEM Financeiro **somente leitura**
   (bloqueio via `somenteLeitura` no `FinanceiroPage`). TEM NF **completa**
   (emite/cancela/CC-e via `podeEmitir`).
-- **vendedor (Adelmo)**: Gráficos + Logística **só leitura** (`canEditLogistica`)
-  + próprias comissões + ADM **só leitura** (`canEditAdm`).
-- **vendedor_basico (sem usuário hoje)**: só operacional + próprias comissões + Logística.
+- **vendedor (Adelmo)**: próprias comissões + ADM **só leitura** (`canEditAdm`).
+- **vendedor_basico (sem usuário hoje)**: só operacional + próprias comissões.
 - **contabilidade (Nexx)**: Financeiro + NF + **Conciliação bancária/extratos**
   + **DRE** — tudo em **leitura** (NF visualiza, não emite; Conciliação tem
   `somenteLeitura` que esconde importar/reconciliar/ações). Landing = Financeiro.
   Sem Comissões. ⚠️ As rotas `/api/conciliacao/*` e `/api/emitir-nf*` exigem
   login (`src/lib/requireUser.js`, 24-out-2026), mas ainda não checam o PAPEL:
   um usuário logado sem permissão passaria pela API. O gate de papel é só na UI.
-- `canEditLogistica`: admin, gestor e vendedor_basico podem editar entregas.
+- **Aba Logística EXCLUÍDA em 14-dez-2026** (pedido do Ale: não usavam mais). A venda termina no
+  "Concluído" do orçamento (entrega, nº do pedido, pagamento) e segue para a ADM (Pago + empresa/banco)
+  e para a NF. As colunas `data_entrega` (mês na ADM/NF) e `status_entrega` continuam no banco.
 
 ## Regras de negócio "escondidas" (fáceis de quebrar sem saber)
 
@@ -84,8 +85,6 @@ espalhe `if` de papel pelo código.** `canAccess(user, aba)` é a única porta.
 - **Ordenação de status** (`STATUS_ORDEM`): "Fazer Pedido" primeiro, "Concluído"
   por último. Temperatura do lead: quente → morno → frio.
 - **Lead marcado "Desistir"** sai da aba (some da lista e do filtro).
-- Regiões de entrega (Logística) mapeadas em `REGIOES_ENTREGA` — cidades em
-  UPPERCASE sem acento porque vêm assim do banco.
 
 ## Receitas de produtos (como cada gôndola é composta)
 
@@ -183,7 +182,6 @@ silêncio.
 | Carrinho | `Quote` | 3459 | — |
 | Resumo + **SALVA orçamento** | `ResumoPage` | 3610 | insere em `orcamentos` (~L3618) |
 | Orçamentos (lista/PDF/status) | `Orders` | 3961 | orcamentos |
-| Logística (entregas) | `LogisticaPage` | 5374 | orcamentos (data_entrega) |
 | Comissões | `ComissoesPage` | 5853 | orcamentos + despesas (espelho) |
 | CRM de Leads | `LeadsPage` | 6701 | mariana_leads + mariana_chat_memory |
 | Agenda | `AgendaPage` | 6281 | agenda_tarefas |
@@ -210,9 +208,9 @@ silêncio.
 
 ### Permissões e regras (âncoras)
 - `ROLE_PERMISSIONS` L2431 · `ALE_ONLY_TABS` L2459 · `canAccess` L2463 ·
-  `canEditLogistica` L2498 · `VENDEDORES` L2417.
+  `VENDEDORES` L2417.
 - `isOrcamentoRsOculto` L2512 · `anoEntregaOk` L2001 (+`ANO_ENTREGA_MIN/MAX` L1999,
-  trava do ano da entrega) · `STATUS_ORDEM` L2527 · `REGIOES_ENTREGA` L2474.
+  trava do ano da entrega) · `STATUS_ORDEM` L2527.
 
 ### Financeiro / despesas (âncoras)
 - `TIPOS_DESPESA` L2612 · `TIPOS_FORA_DRE` L2629 (aporte/retirada/financiamento ≠

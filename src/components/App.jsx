@@ -2195,7 +2195,6 @@ function Nav({ page, setPage, user, onLogout, cartCount }) {
     { k: "catalog", l: "Produtos" },
     { k: "projeto", l: "Projeto" },
     { k: "orders", l: "Orçamentos" },
-    { k: "logistica", l: "Logística" },
     { k: "comissoes", l: "Comissões" },
     { k: "adm", l: "ADM" },
     { k: "financeiro", l: "Financeiro" },
@@ -2612,17 +2611,16 @@ const VENDEDORES = [
 // Mudar permissao = editar este objeto. Nao espalhe ifs pelo codigo.
 const ROLE_PERMISSIONS = {
   // admin (Ale) ve todas, incluindo Comissoes consolidado de todos vendedores
-  admin:           ["painel", "agenda", "client", "catalog", "projeto", "resumo", "orders", "leads", "logistica", "comissoes", "adm", "financeiro", "dre", "nf", "conciliacao", "fotos"],
+  admin:           ["painel", "agenda", "client", "catalog", "projeto", "resumo", "orders", "leads", "comissoes", "adm", "financeiro", "dre", "nf", "conciliacao", "fotos"],
   // gestor (Zanella) — SEM comissoes (regra do Ale). TEM financeiro mas SOMENTE
   // LEITURA (escrita bloqueada via somenteLeitura no FinanceiroPage). TEM nf
   // com acesso COMPLETO (pode emitir/cancelar/CC-e via podeEmitir=gestor).
-  gestor:          ["painel", "agenda", "client", "catalog", "projeto", "resumo", "orders", "leads", "logistica", "adm", "financeiro", "nf", "fotos"],
-  // vendedor (Adelmo) ve graficos + logistica (somente leitura, controlado
-  // por canEditLogistica) + suas proprias comissoes + ADM SOMENTE LEITURA
+  gestor:          ["painel", "agenda", "client", "catalog", "projeto", "resumo", "orders", "leads", "adm", "financeiro", "nf", "fotos"],
+  // vendedor (Adelmo) ve suas proprias comissoes + ADM SOMENTE LEITURA
   // (acoes de escrita escondidas via canEditAdm)
-  vendedor:        ["painel", "agenda", "client", "catalog", "projeto", "resumo", "orders", "leads", "logistica", "comissoes", "adm", "fotos"],
-  // vendedor_basico (sem usuário hoje) so o operacional + suas proprias comissoes + logistica
-  vendedor_basico: ["client", "catalog", "resumo", "orders", "logistica", "comissoes", "fotos"],
+  vendedor:        ["painel", "agenda", "client", "catalog", "projeto", "resumo", "orders", "leads", "comissoes", "adm", "fotos"],
+  // vendedor_basico (sem usuário hoje) so o operacional + suas proprias comissoes
+  vendedor_basico: ["client", "catalog", "resumo", "orders", "comissoes", "fotos"],
   // contabilidade (Nexx) — Financeiro (leitura, via somenteLeitura), NF (visualiza;
   // emitir/cancelar segue restrito a admin/gestor via podeEmitir) + Conciliação
   // bancária/extratos e DRE (o contador precisa deles p/ fechar a contabilidade).
@@ -2648,42 +2646,9 @@ function canAccess(user, tab) {
   return (ROLE_PERMISSIONS[role] || []).includes(tab);
 }
 
-// ─── REGIOES DE ENTREGA (LOGISTICA) ───
-// Mapeamento cidade -> regiao para agrupamento. Cidades em UPPERCASE
-// e sem acento ja que vem do banco assim. Edite aqui pra ajustar.
-const REGIOES_ENTREGA = [
-  { nome: "Grande Florianópolis", uf: "SC", cidades: ["FLORIANOPOLIS", "FLORIANÓPOLIS", "SAO JOSE", "SÃO JOSÉ", "PALHOCA", "PALHOÇA", "BIGUACU", "BIGUAÇU", "MAJOR GERCINO", "TIJUCAS", "ANTONIO CARLOS", "ANTÔNIO CARLOS", "GOVERNADOR CELSO RAMOS", "SANTO AMARO", "SANTO AMARO DA IMPERATRIZ"] },
-  { nome: "Norte SC / Litoral Norte", uf: "SC", cidades: ["JOINVILLE", "ITAJAI", "ITAJAÍ", "BALNEARIO CAMBORIU", "BALNEÁRIO CAMBORIÚ", "ITAPEMA", "CAMBORIU", "CAMBORIÚ", "NAVEGANTES", "JARAGUA DO SUL", "JARAGUÁ DO SUL", "PENHA", "PIÇARRAS", "PICARRAS", "BARRA VELHA", "ITAPOA", "ITAPOÁ", "SAO FRANCISCO DO SUL", "SÃO FRANCISCO DO SUL"] },
-  { nome: "Vale do Itajaí", uf: "SC", cidades: ["BLUMENAU", "BRUSQUE", "INDAIAL", "RIO DO SUL", "TIMBO", "TIMBÓ", "POMERODE", "GASPAR", "ITUPORANGA"] },
-  { nome: "Sul Catarinense", uf: "SC", cidades: ["TUBARAO", "TUBARÃO", "CRICIUMA", "CRICIÚMA", "ARARANGUA", "ARARANGUÁ", "ICARA", "IÇARA", "IMBITUBA", "LAGUNA", "BRACO DO NORTE", "BRAÇO DO NORTE", "ORLEANS"] },
-  { nome: "Oeste Catarinense", uf: "SC", cidades: ["CHAPECO", "CHAPECÓ", "SAO MIGUEL DO OESTE", "SÃO MIGUEL DO OESTE", "CONCORDIA", "CONCÓRDIA", "XANXERE", "XANXERÊ", "JOACABA", "JOAÇABA"] },
-  { nome: "Serra Catarinense", uf: "SC", cidades: ["LAGES", "SAO JOAQUIM", "SÃO JOAQUIM", "BOM RETIRO", "URUBICI"] },
-  { nome: "Grande Porto Alegre", uf: "RS", cidades: ["PORTO ALEGRE", "CANOAS", "SAO LEOPOLDO", "SÃO LEOPOLDO", "NOVO HAMBURGO", "GRAVATAI", "GRAVATAÍ", "VIAMAO", "VIAMÃO", "CACHOEIRINHA", "ALVORADA", "ESTEIO", "SAPUCAIA DO SUL"] },
-  { nome: "Serra Gaúcha", uf: "RS", cidades: ["CAXIAS DO SUL", "BENTO GONCALVES", "BENTO GONÇALVES", "GARIBALDI", "CARLOS BARBOSA", "FARROUPILHA", "VERANOPOLIS", "VERANÓPOLIS", "FLORES DA CUNHA"] },
-];
-
-function getRegiao(cidade, uf) {
-  if (!cidade) return "Outras regiões";
-  const c = String(cidade).toUpperCase().trim();
-  for (const r of REGIOES_ENTREGA) {
-    if (r.cidades.includes(c)) return r.nome;
-  }
-  // Se nao matchou nenhuma cidade mas tem UF, agrupa em "Outras de SC/RS/etc"
-  return uf ? "Outras de " + String(uf).toUpperCase() : "Outras regiões";
-}
-
-// canEditLogistica(user) => admin (Ale), gestor (Zanella) e vendedor_basico
-// podem editar entregas. Vendedor (Adelmo)
-// continua só com leitura.
-function canEditLogistica(user) {
-  if (!user) return false;
-  const role = user.role || (user.isAdmin ? "admin" : "vendedor");
-  return role === "admin" || role === "gestor" || role === "vendedor_basico";
-}
-
 // ─── ORCAMENTOS RS-OCULTOS (regra de negocio do Ale) ───
 // Orcamentos do estado RS feitos pelo Alessandro (v1) sao "particulares":
-// nao aparecem em ADM / Graficos / DRE / Logistica para Adelmo e Zanella,
+// nao aparecem em ADM / Graficos / DRE para Adelmo e Zanella,
 // nao entram em relatorios consolidados, nao contabilizam no ranking.
 // So aparecem na aba Orcamentos do proprio Alessandro.
 //
@@ -2699,7 +2664,7 @@ function isOrcamentoRsOculto(o) {
 // ─── PEDIDO "LUIZ" (regra do Ale, 7-dez-2026) ───
 // Venda com nº de pedido LUIZ é do Luiz: a Suprema tira a nota certinho, mas não é venda nossa.
 // Fica FORA das vendas, do Painel (gráficos), da aba Leads e do DRE.
-// Continua aparecendo na ADM, Logística e NF (entrega e nota seguem normais).
+// Continua aparecendo na ADM e NF (entrega e nota seguem normais).
 function isPedidoLuiz(o) {
   if (!o) return false;
   return /\bLUIZ\b/.test(String(o.numero_pedido ?? o.numeroPedido ?? "").toUpperCase());
@@ -2770,15 +2735,6 @@ function TermometroLead({ value, onChange, canEdit }) {
     </div>
   );
 }
-
-const STATUS_ENTREGA_OPTIONS = ["Agendada", "Em Rota", "Entregue", "Atrasada", "Reagendada"];
-const STATUS_ENTREGA_COLORS = {
-  "Agendada":   "#3B82F6",
-  "Em Rota":    "#F5A623",
-  "Entregue":   "#10B981",
-  "Atrasada":   "#F87171",
-  "Reagendada": "#8B5CF6",
-};
 
 // Detecta venda com boleto parcelado pro fornecedor (RRE): o cliente paga o
 // boleto direto pro fornecedor, então quando a venda é marcada "Pago" só a
@@ -4085,7 +4041,7 @@ function Orders({ user, setPage, setCart, clientData, setEditingOrderId, setEdit
     if (!ehAdminOrc || !novo || novoId === o.vendedorId) return;
     if (o.comissaoPaga) { notify("A comissão deste orçamento já foi paga. Troque o vendedor só depois de acertar a comissão.", "erro"); return; }
     // RS é particular só quando é do Ale (v1): trocar o vendedor de um orçamento RS faria ele aparecer
-    // (ou sumir) em ADM, Logística, DRE e Comissões. Fica bloqueado.
+    // (ou sumir) em ADM, DRE e Comissões. Fica bloqueado.
     if (String(o.client?.estado || "").trim().toUpperCase() === "RS") { notify("Orçamento do RS não troca de vendedor (é a regra do RS particular).", "erro"); return; }
     setTrocandoVend(o.id);
     const { data: gravou, error } = await supabase.from("orcamentos").update({ vendedor_id: novo.id, vendedor_nome: novo.name }).eq("id", o.id).eq("comissao_paga", false).select("id");
@@ -4610,7 +4566,7 @@ function Orders({ user, setPage, setCart, clientData, setEditingOrderId, setEdit
       notes: existingNotes + info,
       // CNPJ obrigatorio na conclusao — atualiza no orcamento (caso nao tinha)
       cliente_cnpj: cd.cnpj || null,
-      // Colunas dedicadas para a aba Logistica
+      // Entrega e nº do pedido (a data de entrega define o mês na ADM e na NF)
       data_entrega: cd.data_entrega || null,
       numero_pedido: cd.numero_pedido || null,
       status_entrega: cd.data_entrega ? "Agendada" : null,
@@ -5170,9 +5126,9 @@ function Orders({ user, setPage, setCart, clientData, setEditingOrderId, setEdit
                   <span style={{ color: COLORS.textDim, fontSize: 18, transition: "transform .2s", transform: isOpen ? "rotate(90deg)" : "rotate(0deg)" }}>▸</span>
                   <div>
                     <span style={{ fontSize: 14, color: COLORS.white, fontWeight: 600, fontFamily: "'DM Sans', sans-serif" }}>{o.client?.empresa || o.client?.responsavel || "Sem cliente"}</span>
-                    {/* Marcador "RS particular" — orcamentos RS do Ale ficam fora de ADM/DRE/Logistica/ranking */}
+                    {/* Marcador "RS particular" — orcamentos RS do Ale ficam fora de ADM/DRE/ranking */}
                     {user.id === "v1" && isOrcamentoRsOculto(o) && (
-                      <span style={{ marginLeft: 8, background: "#8B5CF6" + "20", color: "#8B5CF6", padding: "2px 8px", borderRadius: 10, fontSize: 9, fontWeight: 700, fontFamily: "'DM Sans', sans-serif", textTransform: "uppercase", letterSpacing: 0.5 }} title="Orçamento particular RS — não aparece em ADM, DRE, Logística nem ranking">🔒 RS</span>
+                      <span style={{ marginLeft: 8, background: "#8B5CF6" + "20", color: "#8B5CF6", padding: "2px 8px", borderRadius: 10, fontSize: 9, fontWeight: 700, fontFamily: "'DM Sans', sans-serif", textTransform: "uppercase", letterSpacing: 0.5 }} title="Orçamento particular RS — não aparece em ADM, DRE nem ranking">🔒 RS</span>
                     )}
                     <div style={{ fontSize: 11, color: COLORS.textMuted, fontFamily: "'DM Sans', sans-serif" }}>
                       Vendedor: <strong style={{ color: COLORS.accent }}>{o.vendedor || user.name}</strong>
@@ -5579,488 +5535,6 @@ function Orders({ user, setPage, setCart, clientData, setEditingOrderId, setEdit
           );
         })}
       </div>
-    </div>
-  );
-}
-
-// ─── LOGISTICA ───
-function LogisticaPage({ user }) {
-  const [allEntregas, setAllEntregas] = useState([]);
-  // Chave do mês atual no formato YYYY-MM (padrão do filtro)
-  const _hojeRef = new Date();
-  const _mesAtualKey = _hojeRef.getFullYear() + "-" + String(_hojeRef.getMonth() + 1).padStart(2, "0");
-  const [filterMes, setFilterMes] = useState(_mesAtualKey);
-  const [filterRegiao, setFilterRegiao] = useState("all");
-  // Default: só pendentes (entregas que ainda não foram concluídas).
-  // "pendentes" = tudo menos "Entregue". Pode trocar pra "all", "Entregue"
-  // ou um status específico no dropdown.
-  const [filterStatus, setFilterStatus] = useState("pendentes");
-  const [confirmDelLog, setConfirmDelLog] = useState(null); // id do orcamento aguardando confirmacao
-  // Modal de itens desmembrados ao clicar no nome do cliente
-  const [pecasModal, setPecasModal] = useState(null); // { entrega, lista, naoExpandidos }
-  // Produtos UniPlus pra resolver nomes das peças no desmembramento
-  const [uniplusProducts, setUniplusProducts] = useState([]);
-
-  const podeEditar = canEditLogistica(user);
-  // Mesmos roles que editam (admin/gestor = Alessandro/Zanella) tambem excluem
-  const podeExcluir = podeEditar;
-
-  useEffect(() => {
-    const load = async () => {
-      // Todos os usuarios veem TODAS as entregas (Logistica é visao consolidada
-      // de equipe — todos precisam ver a mesma agenda).
-      // Apenas a edicao continua restrita (canEditLogistica).
-      const { data } = await buscarTodasLinhas(() => supabase.from("orcamentos").select("*").not("data_entrega", "is", null).order("data_entrega", { ascending: true }).order("id"));
-      if (data) {
-        // Orcamentos RS-ocultos do Ale ficam fora da Logistica consolidada
-        const visiveis = data.filter(o => !isOrcamentoRsOculto(o));
-        setAllEntregas(visiveis.map(o => ({
-          id: o.id,
-          empresa: o.cliente_empresa || "",
-          cidade: o.cliente_cidade || "",
-          uf: o.cliente_estado || "",
-          endereco: o.cliente_endereco || "",
-          numero: o.cliente_numero || "",
-          bairro: o.cliente_bairro || "",
-          cep: o.cliente_cep || "",
-          vendedor: o.vendedor_nome || "",
-          total: o.total || 0,
-          dataEntrega: o.data_entrega,
-          numeroPedido: o.numero_pedido || "",
-          statusEntrega: o.status_entrega || "Agendada",
-          items: o.items || [],
-          // Forma de pagamento fica embutida nas notes ("... | Pagamento: ...")
-          pagamento: (() => {
-            const m = (o.notes || "").match(/Pagamento:\s*([^\n]+)/i);
-            return m ? m[1].trim() : "";
-          })(),
-        })));
-      }
-    };
-    load();
-  }, [user]);
-
-  // Carrega produtos UniPlus para resolver nomes de peças no desmembramento
-  useEffect(() => {
-    const load = async () => {
-      const { data } = await buscarTodasLinhas(() => supabase.from("produtos_uniplus").select("id, nome").eq("ativo", true).order("id"));
-      if (data) setUniplusProducts(data);
-    };
-    load();
-  }, []);
-
-  const uniplusNomes = useMemo(() => {
-    const m = {};
-    const slug = (s) => (s || "").toString().toUpperCase()
-      .normalize("NFD").replace(/[̀-ͯ]/g, "")
-      .replace(/\s+/g, " ").trim()
-      .replace(/[^A-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
-    uniplusProducts.forEach(p => {
-      if (p.id) m[p.id] = p.nome;
-      if (p.nome) m["nome:" + slug(p.nome)] = p.nome;
-    });
-    return m;
-  }, [uniplusProducts]);
-
-  // Desmembra itens do orçamento em peças UniPlus (mesma lógica usada
-  // no modal "Peças para o Pedido" da aba Orçamentos).
-  const gerarListaPecasEntrega = (items) => {
-    const pecas = {};
-    const naoExpandidos = [];
-    const slugPeca = (s) => (s || "").toString().toUpperCase()
-      .normalize("NFD").replace(/[̀-ͯ]/g, "")
-      .replace(/\s+/g, " ").trim()
-      .replace(/[^A-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
-    (items || []).forEach(it => {
-      const qtd = Number(it.qty) || 0;
-      const orig =
-        (it.product?.id != null && PRODUCTS.find(p => p.id === it.product.id)) ||
-        (it.product_id != null && PRODUCTS.find(p => p.id === it.product_id)) ||
-        (it.name && PRODUCTS.find(p => p.name === it.name)) ||
-        it.product || null;
-      let key = null;
-      if (orig && orig.id != null && Array.isArray(it.opts) && it.opts.length) {
-        const candidate = [orig.id, ...it.opts].join("|");
-        if (PRODUCT_RECIPES[candidate]) {
-          key = candidate;
-        } else if (Array.isArray(orig.variants) && orig.variants.length) {
-          const ordenado = orig.variants.map(v => it.opts.find(o => (v.options || []).includes(o)));
-          if (ordenado.every(Boolean)) {
-            const c2 = [orig.id, ...ordenado].join("|");
-            if (PRODUCT_RECIPES[c2]) key = c2;
-          }
-        }
-      }
-      const receita = key && PRODUCT_RECIPES[key];
-      if (!receita) {
-        // Tenta como peça UniPlus avulsa (mesma chave que as receitas)
-        const nomeItem = orig?.name || it.name || it.product?.name || "";
-        const candidatos = [
-          nomeItem && ("nome:" + slugPeca(nomeItem)),
-          it.product?.id, it.product_id, orig?.id,
-        ].filter(Boolean);
-        const pid = candidatos.find(c => uniplusNomes[c]);
-        if (pid) {
-          pecas[pid] = (pecas[pid] || 0) + qtd;
-          return;
-        }
-        naoExpandidos.push({ nome: nomeItem || "(sem nome)", qty: qtd, opts: it.opts || [] });
-        return;
-      }
-      receita.forEach(([uniplusId, qtdPorUnidade]) => {
-        pecas[uniplusId] = (pecas[uniplusId] || 0) + qtdPorUnidade * qtd;
-      });
-    });
-    const lista = Object.entries(pecas)
-      .map(([id, qty]) => ({ id, nome: uniplusNomes[id] || id, qty }))
-      .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
-    return { lista, naoExpandidos };
-  };
-
-  const abrirPecasEntrega = (entrega) => {
-    const { lista, naoExpandidos } = gerarListaPecasEntrega(entrega.items);
-    setPecasModal({ entrega, lista, naoExpandidos });
-  };
-
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const chaveMesEntrega = (s) => {
-    if (!s) return null;
-    const d = new Date(s + "T00:00:00");
-    if (isNaN(d.getTime())) return null;
-    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
-  };
-
-  const inPeriodo = (entrega) => {
-    if (filterMes === "all") return true;
-    if (filterMes === "atrasadas") {
-      if (!entrega.dataEntrega) return false;
-      const d = new Date(entrega.dataEntrega + "T00:00:00");
-      return d < today && entrega.statusEntrega !== "Entregue";
-    }
-    return chaveMesEntrega(entrega.dataEntrega) === filterMes;
-  };
-
-  // Lista de meses disponíveis nas entregas (descendente; mês atual sempre presente)
-  const mesesDisponiveisLog = (() => {
-    const set = new Set();
-    allEntregas.forEach(o => { const k = chaveMesEntrega(o.dataEntrega); if (k) set.add(k); });
-    set.add(_mesAtualKey);
-    return Array.from(set).sort().reverse();
-  })();
-  const _mesNomesLog = { "01":"Janeiro","02":"Fevereiro","03":"Março","04":"Abril","05":"Maio","06":"Junho","07":"Julho","08":"Agosto","09":"Setembro","10":"Outubro","11":"Novembro","12":"Dezembro" };
-  const formatarMesLog = (m) => { const [ano, mes] = m.split("-"); return `${_mesNomesLog[mes]} ${ano}`; };
-
-  const filtered = allEntregas.filter(o => {
-    if (!inPeriodo(o)) return false;
-    if (filterStatus === "pendentes" && o.statusEntrega === "Entregue") return false;
-    if (filterStatus !== "all" && filterStatus !== "pendentes" && o.statusEntrega !== filterStatus) return false;
-    if (filterRegiao !== "all" && getRegiao(o.cidade, o.uf) !== filterRegiao) return false;
-    return true;
-  });
-
-  // Agrupa por DATA de entrega (cada bloco = um dia). Datas crescente.
-  // Entregas sem data caem num grupo "sem-data" no fim.
-  const grouped = filtered.reduce((acc, o) => {
-    const d = o.dataEntrega || "sem-data";
-    if (!acc[d]) acc[d] = [];
-    acc[d].push(o);
-    return acc;
-  }, {});
-  const datasOrdenadas = Object.keys(grouped).sort((a, b) => {
-    if (a === "sem-data") return 1;
-    if (b === "sem-data") return -1;
-    return a.localeCompare(b);
-  });
-
-  // Stats
-  const totalEntregas = filtered.length;
-  const atrasadas = allEntregas.filter(o => {
-    const d = new Date(o.dataEntrega + "T00:00:00");
-    return d < today && o.statusEntrega !== "Entregue";
-  }).length;
-  const proxima = allEntregas
-    .filter(o => o.dataEntrega && new Date(o.dataEntrega + "T00:00:00") >= today && o.statusEntrega !== "Entregue")
-    .sort((a, b) => a.dataEntrega.localeCompare(b.dataEntrega))[0];
-  const valorTotal = filtered.reduce((s, o) => s + (o.total || 0), 0);
-
-  // As 3 gravações abaixo só mudam a tela se o banco confirmou (antes, se falhava, parecia salvo).
-  const gravouEntrega = async (id, campos) => {
-    const { data, error } = await supabase.from("orcamentos").update(campos).eq("id", id).select("id");
-    return !error && !!data && data.length > 0;
-  };
-  const updateStatus = async (id, novoStatus) => {
-    if (!(await gravouEntrega(id, { status_entrega: novoStatus }))) {
-      notify("Não consegui mudar o status da entrega. Tente de novo.", "erro");
-      return;
-    }
-    setAllEntregas(prev => prev.map(o => o.id === id ? { ...o, statusEntrega: novoStatus } : o));
-  };
-  const updateData = async (id, novaData) => {
-    // Limpar a data (vazio) é permitido — tira a entrega. Mas se veio data,
-    // o ano precisa ser realista: bloqueia "26"→0026 que sumia a venda da ADM.
-    if (novaData && !anoEntregaOk(novaData)) {
-      notify("Data de entrega inválida — confira o ano (deve ser entre 2020 e 2035).", "erro");
-      return;
-    }
-    if (!(await gravouEntrega(id, { data_entrega: novaData || null }))) {
-      notify("Não consegui mudar a data da entrega. Tente de novo.", "erro");
-      return;
-    }
-    setAllEntregas(prev => prev.map(o => o.id === id ? { ...o, dataEntrega: novaData } : o));
-  };
-  // Remove a entrega APENAS da Logística — não apaga o orçamento.
-  // Zera data_entrega e status_entrega; o orçamento continua existindo
-  // nas abas Orçamentos, ADM, Comissões etc. A query desta página filtra
-  // por "data_entrega IS NOT NULL", então setar null é o suficiente pra
-  // sumir daqui.
-  const excluirOrcamentoLog = async (id) => {
-    if (!(await gravouEntrega(id, { data_entrega: null, status_entrega: null }))) {
-      setConfirmDelLog(null);
-      notify("Não consegui tirar a entrega da lista. Ela continua aqui.", "erro");
-      return;
-    }
-    setAllEntregas(prev => prev.filter(o => o.id !== id));
-    setConfirmDelLog(null);
-  };
-
-  const fmtData = (s) => {
-    if (!s) return "—";
-    const d = new Date(s + "T00:00:00");
-    return d.toLocaleDateString("pt-BR");
-  };
-  const sel = { padding: "8px 12px", background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: 7, color: COLORS.text, fontSize: 12, fontFamily: "'DM Sans', sans-serif", outline: "none" };
-  const statCard = (label, value, color, small) => (
-    <div style={{ background: COLORS.card, border: `1px solid ${COLORS.border}`, boxShadow: CARD_GLOW, borderRadius: 12, padding: 16 }}>
-      <div style={{ color: COLORS.textMuted, fontSize: 11, fontFamily: "'DM Sans', sans-serif", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 }}>{label}</div>
-      <div style={{ color: color, fontSize: small ? 18 : 24, fontWeight: 800, fontFamily: "'Playfair Display', serif" }}>{value}</div>
-    </div>
-  );
-
-  return (
-    <div style={{ maxWidth: 1100, margin: "0 auto", padding: "28px 20px" }}>
-      <h1 style={{ fontFamily: "'Playfair Display', serif", color: COLORS.white, fontSize: 24, margin: "0 0 4px" }}>📦 Logística</h1>
-      <p style={{ color: COLORS.textMuted, fontSize: 13, margin: "0 0 20px", fontFamily: "'DM Sans', sans-serif" }}>
-        Cronograma de entregas organizado por data
-        {!podeEditar && <span style={{ color: COLORS.textDim, fontStyle: "italic" }}> · somente leitura</span>}
-      </p>
-
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 20 }}>{/* 150 px: 2 por linha no celular */}
-        {statCard("Entregas no Período", totalEntregas, COLORS.orange)}
-        {statCard("Atrasadas", atrasadas, atrasadas > 0 ? "#F87171" : COLORS.textMuted)}
-        {statCard("Próxima Entrega", proxima ? fmtData(proxima.dataEntrega) : "—", "#3B82F6", true)}
-        {statCard("Valor Total", fmt(valorTotal), COLORS.success, true)}
-      </div>
-
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 20 }}>
-        <select value={filterMes} onChange={e => setFilterMes(e.target.value)} style={sel}>
-          <option value="all">Todos os meses</option>
-          <option value="atrasadas">Atrasadas</option>
-          {mesesDisponiveisLog.map(m => <option key={m} value={m}>{formatarMesLog(m)}</option>)}
-        </select>
-        <select value={filterRegiao} onChange={e => setFilterRegiao(e.target.value)} style={sel}>
-          <option value="all">Todas as regiões</option>
-          {[...REGIOES_ENTREGA.map(r => r.nome), "Outras de SC", "Outras de RS", "Outras regiões"].map(r => (
-            <option key={r} value={r}>{r}</option>
-          ))}
-        </select>
-        <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} style={sel}>
-          <option value="pendentes">Pendentes (não entregues)</option>
-          <option value="all">Todos os status</option>
-          {STATUS_ENTREGA_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
-        </select>
-      </div>
-
-      {datasOrdenadas.length === 0 ? (
-        <div style={{ textAlign: "center", padding: "60px 20px" }}>
-          <div style={{ fontSize: 48, marginBottom: 12 }}>📦</div>
-          <p style={{ color: COLORS.textMuted, fontSize: 14, fontFamily: "'DM Sans', sans-serif" }}>Nenhuma entrega com os filtros atuais</p>
-        </div>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          {datasOrdenadas.map(dataKey => {
-            const items = grouped[dataKey];
-            // Cabeçalho do bloco: data formatada (ou "Sem data definida")
-            const dataLabel = dataKey === "sem-data" ? "Sem data definida" : (() => {
-              const d = new Date(dataKey + "T00:00:00");
-              const diasSemana = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
-              const dia = d.toLocaleDateString("pt-BR");
-              const semana = diasSemana[d.getDay()];
-              const diff = Math.round((d - today) / (1000 * 60 * 60 * 24));
-              let rel = "";
-              if (diff === 0) rel = " · hoje";
-              else if (diff === 1) rel = " · amanhã";
-              else if (diff === -1) rel = " · ontem";
-              else if (diff < 0) rel = ` · há ${-diff} dias`;
-              else if (diff <= 30) rel = ` · em ${diff} dias`;
-              return `${dia} (${semana})${rel}`;
-            })();
-            const atrasado = dataKey !== "sem-data" && new Date(dataKey + "T00:00:00") < today;
-            return (
-              <div key={dataKey} style={{ background: COLORS.card, border: `1px solid ${atrasado ? "#F8717140" : COLORS.border}`, borderRadius: 12, overflow: "hidden" }}>
-                <div style={{ padding: "12px 16px", background: COLORS.surface, borderBottom: `1px solid ${COLORS.border}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <h3 style={{ fontFamily: "'Playfair Display', serif", color: atrasado ? "#F87171" : COLORS.accent, fontSize: 16, margin: 0 }}>📅 {dataLabel}</h3>
-                  <span style={{ color: COLORS.textMuted, fontSize: 12, fontFamily: "'DM Sans', sans-serif" }}>{items.length} {items.length === 1 ? "entrega" : "entregas"}</span>
-                </div>
-                <div style={{ overflowX: "auto" }}>
-                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, fontFamily: "'DM Sans', sans-serif" }}>
-                    <thead>
-                      <tr style={{ background: COLORS.bg }}>
-                        <th style={{ padding: "10px 14px", textAlign: "left", color: COLORS.textDim, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5 }}>Cliente</th>
-                        <th style={{ padding: "10px 14px", textAlign: "left", color: COLORS.textDim, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5 }}>Cidade</th>
-                        <th style={{ padding: "10px 14px", textAlign: "left", color: COLORS.textDim, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5 }}>Vendedor</th>
-                        <th style={{ padding: "10px 14px", textAlign: "left", color: COLORS.textDim, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5 }}>Pedido</th>
-                        <th style={{ padding: "10px 14px", textAlign: "right", color: COLORS.textDim, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5 }}>Valor</th>
-                        <th style={{ padding: "10px 14px", textAlign: "left", color: COLORS.textDim, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5 }}>Pagamento</th>
-                        <th style={{ padding: "10px 14px", textAlign: "left", color: COLORS.textDim, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5 }}>Data Entrega</th>
-                        <th style={{ padding: "10px 14px", textAlign: "left", color: COLORS.textDim, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5 }}>Status</th>
-                        {podeExcluir && <th style={{ padding: "10px 14px", textAlign: "center", color: COLORS.textDim, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5, width: 60 }}>Ações</th>}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {items.map(o => {
-                        const cor = STATUS_ENTREGA_COLORS[o.statusEntrega] || COLORS.textMuted;
-                        return (
-                          <tr key={o.id} style={{ borderTop: `1px solid ${COLORS.border}` }}>
-                            <td style={{ padding: "12px 14px", color: COLORS.text, fontWeight: 600 }}>
-                              <button
-                                onClick={() => abrirPecasEntrega(o)}
-                                title="Clique para ver os itens desmembrados do pedido"
-                                style={{ background: "transparent", border: "none", color: COLORS.text, fontWeight: 600, fontSize: 12, fontFamily: "'DM Sans', sans-serif", padding: 0, cursor: "pointer", textDecoration: "underline", textDecorationColor: COLORS.accent + "60", textUnderlineOffset: 3, textAlign: "left" }}
-                              >{o.empresa || "—"}</button>
-                            </td>
-                            <td style={{ padding: "12px 14px", color: COLORS.textMuted }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                                <span>{o.cidade}{o.uf ? "/" + o.uf : ""}</span>
-                                {(() => {
-                                  const partes = [
-                                    o.endereco && o.numero ? `${o.endereco}, ${o.numero}` : o.endereco,
-                                    o.bairro,
-                                    o.cidade,
-                                    o.uf,
-                                  ].filter(Boolean);
-                                  if (partes.length === 0) return null;
-                                  const wazeUrl = `https://waze.com/ul?q=${encodeURIComponent(partes.join(", "))}&navigate=yes`;
-                                  return (
-                                    <a
-                                      href={wazeUrl}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      title={`Abrir rota no Waze: ${partes.join(", ")}`}
-                                      style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "#33ccff15", border: "1px solid #33ccff40", color: "#33ccff", padding: "3px 8px", borderRadius: 12, fontSize: 11, fontWeight: 700, textDecoration: "none", fontFamily: "'DM Sans', sans-serif", whiteSpace: "nowrap" }}
-                                    >🚗 Waze</a>
-                                  );
-                                })()}
-                              </div>
-                            </td>
-                            <td style={{ padding: "12px 14px", color: COLORS.accent, fontSize: 12, fontWeight: 500 }}>{o.vendedor || "—"}</td>
-                            <td style={{ padding: "12px 14px", color: COLORS.text, fontFamily: "monospace" }}>{o.numeroPedido || "—"}</td>
-                            <td style={{ padding: "12px 14px", color: COLORS.orange, fontWeight: 700, textAlign: "right", whiteSpace: "nowrap" }}>{fmt(o.total)}</td>
-                            <td style={{ padding: "12px 14px", color: o.pagamento ? COLORS.text : COLORS.textDim, fontSize: 12 }}>{o.pagamento || "—"}</td>
-                            <td style={{ padding: "12px 14px", color: COLORS.text }}>
-                              {podeEditar ? (
-                                <input type="date" min={ANO_ENTREGA_MIN} max={ANO_ENTREGA_MAX} value={o.dataEntrega || ""} onChange={(e) => updateData(o.id, e.target.value)} style={{ background: COLORS.bg, border: `1px solid ${COLORS.border}`, color: COLORS.text, padding: "4px 8px", borderRadius: 6, fontSize: 12, fontFamily: "'DM Sans', sans-serif", colorScheme: "dark" }} />
-                              ) : (
-                                fmtData(o.dataEntrega)
-                              )}
-                            </td>
-                            <td style={{ padding: "12px 14px" }}>
-                              {podeEditar ? (
-                                <select value={o.statusEntrega} onChange={(e) => updateStatus(o.id, e.target.value)} style={{ background: cor + "20", border: `1px solid ${cor}40`, color: cor, padding: "4px 10px", borderRadius: 20, fontSize: 11, fontWeight: 700, fontFamily: "'DM Sans', sans-serif", cursor: "pointer" }}>
-                                  {STATUS_ENTREGA_OPTIONS.map(s => <option key={s} value={s} style={{ background: COLORS.bg, color: COLORS.text }}>{s}</option>)}
-                                </select>
-                              ) : (
-                                <span style={{ background: cor + "20", color: cor, padding: "4px 10px", borderRadius: 20, fontSize: 11, fontWeight: 700 }}>{o.statusEntrega}</span>
-                              )}
-                            </td>
-                            {podeExcluir && (
-                              <td style={{ padding: "12px 14px", textAlign: "center" }}>
-                                {confirmDelLog === o.id ? (
-                                  <div style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
-                                    <button
-                                      onClick={() => excluirOrcamentoLog(o.id)}
-                                      title="Remover entrega da Logística (orçamento permanece)"
-                                      style={{ background: COLORS.danger, border: "none", color: "#fff", padding: "4px 10px", borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "'DM Sans', sans-serif" }}
-                                    >Sim</button>
-                                    <button
-                                      onClick={() => setConfirmDelLog(null)}
-                                      title="Cancelar"
-                                      style={{ background: "transparent", border: `1px solid ${COLORS.border}`, color: COLORS.textMuted, padding: "4px 8px", borderRadius: 6, fontSize: 11, cursor: "pointer", fontFamily: "'DM Sans', sans-serif" }}
-                                    >✕</button>
-                                  </div>
-                                ) : (
-                                  <button
-                                    onClick={() => setConfirmDelLog(o.id)}
-                                    title="Remover desta lista (não apaga o orçamento)"
-                                    style={{ background: COLORS.danger + "10", border: `1px solid ${COLORS.danger}30`, color: COLORS.danger, padding: "4px 8px", borderRadius: 6, fontSize: 13, cursor: "pointer", lineHeight: 1 }}
-                                  >🗑️</button>
-                                )}
-                              </td>
-                            )}
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Modal: itens desmembrados do pedido (ao clicar no nome do cliente) */}
-      {pecasModal && (
-        <div onClick={() => setPecasModal(null)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-          <div onClick={(e) => e.stopPropagation()} style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderRadius: 14, padding: 24, width: 640, maxWidth: "100%", maxHeight: "85vh", display: "flex", flexDirection: "column" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 14, gap: 12 }}>
-              <div>
-                <h2 style={{ fontFamily: "'Playfair Display', serif", color: COLORS.accent, fontSize: 18, margin: 0 }}>📦 Itens do Pedido — {pecasModal.entrega.empresa || "Cliente"}</h2>
-                <p style={{ color: COLORS.textMuted, fontSize: 12, margin: "4px 0 0", fontFamily: "'DM Sans', sans-serif" }}>
-                  {pecasModal.entrega.numeroPedido ? `Pedido ${pecasModal.entrega.numeroPedido} · ` : ""}
-                  Entrega: {pecasModal.entrega.dataEntrega ? fmtData(pecasModal.entrega.dataEntrega) : "—"}
-                  {" · "}{pecasModal.lista.length} peça(s) para descarga
-                </p>
-              </div>
-              <button onClick={() => setPecasModal(null)} style={{ background: "transparent", border: `1px solid ${COLORS.border}`, color: COLORS.textMuted, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontSize: 12, fontFamily: "'DM Sans', sans-serif" }}>Fechar</button>
-            </div>
-            <div style={{ overflowY: "auto", border: `1px solid ${COLORS.border}`, borderRadius: 10 }}>
-              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, fontFamily: "'DM Sans', sans-serif" }}>
-                <thead>
-                  <tr style={{ background: COLORS.bg, position: "sticky", top: 0 }}>
-                    <th style={{ textAlign: "left", padding: "10px 12px", color: COLORS.textMuted, fontWeight: 600, borderBottom: `1px solid ${COLORS.border}` }}>Peça</th>
-                    <th style={{ textAlign: "right", padding: "10px 12px", color: COLORS.textMuted, fontWeight: 600, borderBottom: `1px solid ${COLORS.border}`, width: 80 }}>Qtd</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pecasModal.lista.length === 0 && pecasModal.naoExpandidos.length === 0 && (
-                    <tr><td colSpan={2} style={{ padding: 16, textAlign: "center", color: COLORS.textMuted }}>Pedido sem itens.</td></tr>
-                  )}
-                  {pecasModal.lista.map((p, idx) => (
-                    <tr key={p.id} style={{ borderBottom: idx < pecasModal.lista.length - 1 ? `1px solid ${COLORS.border}` : "none" }}>
-                      <td style={{ padding: "8px 12px", color: COLORS.text }}>{p.nome}</td>
-                      <td style={{ padding: "8px 12px", color: COLORS.accent, textAlign: "right", fontWeight: 700 }}>{p.qty}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {pecasModal.naoExpandidos.length > 0 && (
-              <div style={{ marginTop: 12, padding: 12, background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: 8 }}>
-                <div style={{ color: COLORS.danger, fontSize: 11, fontWeight: 600, marginBottom: 6, fontFamily: "'DM Sans', sans-serif" }}>
-                  ⚠ Sem receita (não puderam ser destrinchados):
-                </div>
-                {pecasModal.naoExpandidos.map((it, i) => (
-                  <div key={i} style={{ color: COLORS.textMuted, fontSize: 11, fontFamily: "'DM Sans', sans-serif" }}>
-                    • {it.qty}× {it.nome}{it.opts.length ? ` (${it.opts.join(", ")})` : ""}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -15780,8 +15254,6 @@ export default function App() {
       {page === "dre" && !canAccess(user, "dre") && <Login onLogin={login} setPage={setPage} />}
       {page === "painel" && canAccess(user, "painel") && <PainelPage user={user} irPara={setPage} />}
       {page === "painel" && !canAccess(user, "painel") && <Login onLogin={login} setPage={setPage} />}
-      {page === "logistica" && canAccess(user, "logistica") && <LogisticaPage user={user} />}
-      {page === "logistica" && !canAccess(user, "logistica") && <Login onLogin={login} setPage={setPage} />}
       {page === "comissoes" && canAccess(user, "comissoes") && <ComissoesPage user={user} />}
       {page === "comissoes" && !canAccess(user, "comissoes") && <Login onLogin={login} setPage={setPage} />}
 
