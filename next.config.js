@@ -5,10 +5,6 @@ const nextConfig = {
   env: {
     NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA: process.env.VERCEL_GIT_COMMIT_SHA || "dev",
   },
-  // /kart = protótipo do cronômetro de kart (página estática em public/kart/index.html)
-  async rewrites() {
-    return [{ source: '/kart', destination: '/kart/index.html' }];
-  },
   async headers() {
     return [
       {
