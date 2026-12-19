@@ -20,9 +20,12 @@ bancária), logística de entregas, comissões, agenda e leads (inclusive um bot
 - **jsPDF** / `jspdf-autotable` para PDF (`src/lib/pdf.js`).
 - **O app inteiro vive em `src/components/App.jsx` (~12 mil linhas)**, um único
   componente com todas as "páginas" como funções `XxxPage`. Não há roteamento
-  por URL — a navegação é por estado `page` no fim do arquivo. Única exceção:
+  por URL — a navegação é por estado `page` no fim do arquivo. Exceções:
   `/projeto/[token]` (`src/components/ProjetoCliente.jsx`), a página pública que o
-  cliente abre pelo botão "Gerar link" da aba Projeto; abre uma vez só.
+  cliente abre pelo botão "Gerar link" da aba Projeto; abre uma vez só. E `/kart`:
+  protótipo de um cronômetro de kart por GPS do celular (outro negócio do Ale, não
+  é do sistema), página estática em `public/kart/index.html` servida por rewrite no
+  `next.config.js`; sem login, sem banco (pistas e sessões no localStorage do celular).
 - Rotas de API server-side em `src/app/api/*` (emissão de NF, frete, CNPJ,
   conciliação, Meta CAPI, versão).
 - Também existe empacotamento mobile via Capacitor (`capacitor.config.json`,

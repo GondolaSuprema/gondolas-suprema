@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0b">
+<title>Cronômetro de kart</title>
+<!--
+  Protótipo do cronômetro de kart (tempo de volta + velocidade pelo GPS do celular).
+  Página estática, fora do App.jsx: servida em /kart (rewrite no next.config.js).
+  Não usa banco: pistas e sessões ficam no localStorage do próprio celular.
+  Como funciona: watchPosition (≈1 leitura/s no celular) -> coordenadas em metros
+  (projeção local) -> volta fecha quando o trajeto cruza a linha de chegada no
+  sentido da pista, com o instante interpolado entre as duas leituras.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{--bg:#0a0a0b;--pn:#151518;--ln:#26262b;--ink:#f4f4f5;--mut:#a1a1aa;--acc:#ffd60a;--bom:#22c55e;--ruim:#f43f5e;--roxo:#b26bff;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+.num,h1,h2,.hist .t{font-family:"Barlow Condensed",system-ui,sans-serif;font-weight:700;font-variant-numeric:tabular-nums}
+.num{line-height:1}
+h1{font-size:44px;line-height:1.02;margin:18px 0 6px}
+h2{font-size:26px;line-height:1.1;margin:28px 0 10px}
+p{margin:0 0 10px}
+.mut{color:var(--mut)}
+.peq{font-size:13px}
+.xadrez{height:16px;background:repeating-conic-gradient(var(--ink) 0 25%,var(--bg) 0 50%) 0 0/16px 16px}
+.wrap{max-width:760px;margin:0 auto;padding:8px max(16px,env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+button,select,input{font:inherit;font-size:16px;color:var(--ink)}
+button{min-height:48px;border-radius:12px;border:1px solid var(--ln);background:var(--pn);padding:0 18px;cursor:pointer;font-weight:600}
+button:active{transform:translateY(1px)}
+button.pri{background:var(--acc);border-color:var(--acc);color:#111;font-size:22px;min-height:62px;width:100%;font-family:"Barlow Condensed",system-ui,sans-serif;font-weight:700;letter-spacing:.3px}
+button.sec{width:100%}
+button.link{background:none;border:0;color:var(--acc);padding:0 4px;min-height:44px;flex:none}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+select,input{min-height:48px;border-radius:12px;border:1px solid var(--ln);background:var(--pn);padding:0 12px;width:100%}
+.card{background:var(--pn);border:1px solid var(--ln);border-radius:16px;padding:16px}
+.linha{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.linha>input{flex:1 1 180px}
+.pilha{display:grid;gap:10px}
+.rot{font-size:13px;color:var(--mut)}
+.ok{color:var(--bom)}.aviso{color:var(--acc)}.bom{color:var(--bom)}.ruim{color:var(--ruim)}.roxo{color:var(--roxo)}
+.mapa{display:block;width:100%;background:#111114;border-radius:16px;border:1px solid var(--ln);touch-action:manipulation}
+.hero{height:min(42vh,340px)}
+.dicas{margin:0;padding-left:20px;color:var(--mut)}.dicas li{margin:6px 0}
+.hist{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.hist button{width:100%;text-align:left;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding:10px 14px;min-height:64px;font-weight:500}
+.hist .t{font-size:30px;grid-row:span 2;align-self:center}
+.hist small{color:var(--mut)}
+
+/* ao vivo */
+.live{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.lv-top{display:flex;justify-content:space-between;gap:10px;padding:10px 14px 8px;font-size:14px;color:var(--mut)}
+.lv-top b{color:var(--ink)}
+.faixa{margin:0 12px 8px;padding:10px 14px;border-radius:12px;background:#2a2405;color:var(--acc);font-size:15px;line-height:1.35}
+.painel{flex:1;display:grid;gap:8px;padding:0 12px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"tempo tempo" "delta vel" "ult mel" "mapa mapa";grid-template-rows:auto auto auto minmax(130px,1fr)}
+.cel{background:var(--pn);border:1px solid var(--ln);border-radius:16px;padding:10px 14px;display:flex;flex-direction:column;justify-content:center;gap:6px;overflow:hidden}
+.c-tempo{grid-area:tempo}.c-delta{grid-area:delta}.c-vel{grid-area:vel}.c-ult{grid-area:ult}.c-mel{grid-area:mel}
+.c-mapa{grid-area:mapa;height:100%;min-height:130px;padding:0}
+.rot b{color:var(--ink);font-size:15px}
+.g{font-size:clamp(72px,24vw,200px)}
+.m{font-size:clamp(46px,13vw,110px)}
+.p{font-size:clamp(34px,9.5vw,76px)}
+small.u{font-size:.34em;color:var(--mut);font-family:Inter,system-ui,sans-serif;font-weight:500}
+.lv-fim{padding:10px 12px}
+.lv-fim button{width:100%}
+@media (orientation:landscape) and (max-height:560px){
+  .painel{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,.9fr);grid-template-areas:"tempo tempo mapa" "delta vel mapa" "ult mel mapa";grid-template-rows:1.4fr 1fr 1fr}
+  .g{font-size:clamp(56px,24vh,170px)}.m{font-size:clamp(36px,14vh,100px)}.p{font-size:clamp(28px,11vh,72px)}
+  .lv-top{padding:6px 14px 4px}.lv-fim{padding:6px 12px}.lv-fim button{min-height:40px}
+}
+.flash{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;background:rgba(10,10,11,.94);z-index:5;gap:8px;padding:20px}
+.flash.top{background:#2a0d4a}
+.flash .fl-a{font-size:24px;color:var(--mut)}
+.flash .fl-t{font-size:clamp(84px,26vw,230px)}
+.flash .fl-d{font-size:clamp(38px,11vw,90px)}
+
+/* resumo */
+.kpis{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:8px;margin:14px 0}
+.kpi{background:var(--pn);border:1px solid var(--ln);border-radius:16px;padding:12px 14px}
+.kpi .num{font-size:clamp(32px,9vw,56px);margin:4px 0}
+.kpi.top .num{color:var(--roxo)}
+.res-mapa{height:min(56vh,460px);cursor:crosshair}
+.escala{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mut);margin-top:8px}
+.escala i{flex:1;height:8px;border-radius:4px;background:linear-gradient(90deg,#3b82f6,#facc15,#ef4444)}
+.voltas{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.voltas li{display:grid;grid-template-columns:26px minmax(0,1fr) auto 70px;align-items:center;gap:10px;padding:8px 12px;background:var(--pn);border:1px solid var(--ln);border-radius:12px}
+.voltas li.vazio{display:block;color:var(--mut)}
+.voltas .n{color:var(--mut);font-size:14px}
+.voltas .bar{height:10px;background:#1f1f24;border-radius:5px;overflow:hidden}
+.voltas .bar i{display:block;height:100%;background:#6b6b75;border-radius:5px}
+.voltas li.top{border-color:#4b2a73}
+.voltas li.top .bar i{background:var(--roxo)}
+.voltas .t{font-size:28px}
+.voltas li.top .t{color:var(--roxo)}
+.voltas .d{font-size:13px;color:var(--mut);text-align:right;line-height:1.3}
+.voltas li.top .d b{color:var(--roxo)}
+
+.dlg{position:fixed;inset:0;background:rgba(0,0,0,.7);display:grid;place-items:center;z-index:10;padding:20px}
+.dlg .caixa{background:var(--pn);border:1px solid var(--ln);border-radius:18px;padding:20px;max-width:420px;width:100%}
+.dlg .acoes{display:flex;gap:10px;margin-top:14px}.dlg .acoes button{flex:1}
+.dlg .acoes .pri{font-size:20px;min-height:48px}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#26262b;color:var(--ink);padding:10px 16px;border-radius:12px;z-index:11;font-size:15px;max-width:90vw}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<section id="v-inicio" class="view">
+  <div class="xadrez"></div>
+  <div class="wrap">
+    <h1>Cronômetro de kart</h1>
+    <p class="mut">Tempo de volta, diferença para a sua melhor volta e velocidade, pelo GPS do celular.</p>
+    <svg id="in-mapa" class="mapa hero" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Traçado da pista"></svg>
+    <p id="in-mapa-rot" class="mut peq" style="margin-top:6px"></p>
+
+    <div class="card pilha" style="margin-top:12px">
+      <label for="in-pista" class="rot">Pista</label>
+      <select id="in-pista"></select>
+      <p id="in-linha" style="margin:0"></p>
+      <div class="linha">
+        <button id="in-nova" class="link" type="button">Adicionar outra pista</button>
+        <button id="in-apagar" class="link" type="button">Apagar linha de chegada</button>
+      </div>
+      <form id="in-nova-box" class="linha" hidden>
+        <input id="in-nova-nome" placeholder="Nome da pista" maxlength="60" autocomplete="off">
+        <button type="submit">Adicionar</button>
+      </form>
+      <button id="in-comecar" class="pri" type="button">Começar sessão</button>
+      <button id="in-demo" class="sec" type="button">Ver demonstração</button>
+    </div>
+
+    <h2>Antes de entrar na pista</h2>
+    <ul class="dicas">
+      <li>Abra esta página ainda com internet e não recarregue: depois de aberta ela funciona sem sinal de dados.</li>
+      <li>Prenda o celular firme. No bolso o sinal piora e o tempo erra mais.</li>
+      <li>A tela precisa ficar ligada o tempo todo: com a tela apagada o GPS para.</li>
+      <li>Na primeira vez, grave a sessão e no fim toque no mapa para marcar a linha de chegada. Das próximas vezes o tempo aparece ao vivo.</li>
+      <li>Não mexa no celular com o kart andando.</li>
+    </ul>
+
+    <h2>Sessões</h2>
+    <ul id="in-hist" class="hist"></ul>
+
+    <p class="mut peq" style="margin-top:24px">Protótipo. O tempo vem do GPS do celular e pode diferir alguns décimos do cronômetro oficial da pista. As sessões ficam salvas só neste celular.</p>
+  </div>
+</section>
+
+<section id="v-live" class="view live" hidden>
+  <header class="lv-top">
+    <span id="lv-pista"></span>
+    <span id="lv-gps">GPS: procurando…</span>
+  </header>
+  <div id="lv-faixa" class="faixa" hidden></div>
+  <div class="painel">
+    <div class="cel c-tempo"><span class="rot">Volta <b id="lv-n">–</b></span><span id="lv-tempo" class="num g">–:––,–</span></div>
+    <div class="cel c-delta"><span class="rot">Contra a melhor</span><span id="lv-delta" class="num m">–</span></div>
+    <div class="cel c-vel"><span class="rot">Velocidade</span><span class="num m"><span id="lv-vel">0</span><small class="u"> km/h</small></span></div>
+    <div class="cel c-ult"><span class="rot">Última</span><span id="lv-ultima" class="num p">–</span></div>
+    <div class="cel c-mel"><span class="rot">Melhor</span><span id="lv-melhor" class="num p roxo">–</span></div>
+    <svg id="lv-mapa" class="cel c-mapa mapa" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Posição na pista"></svg>
+  </div>
+  <footer class="lv-fim"><button id="lv-encerrar" type="button">Encerrar sessão</button></footer>
+  <div id="lv-flash" class="flash" hidden>
+    <span id="fl-a" class="fl-a"></span>
+    <span id="fl-t" class="num fl-t"></span>
+    <span id="fl-d" class="num fl-d"></span>
+  </div>
+</section>
+
+<section id="v-resumo" class="view" hidden>
+  <div class="xadrez"></div>
+  <div class="wrap">
+    <button id="rs-voltar" class="link" type="button">← Início</button>
+    <h1 id="rs-pista"></h1>
+    <p id="rs-data" class="mut"></p>
+    <div class="kpis">
+      <div class="kpi top"><div class="rot">Melhor volta</div><div id="rs-melhor" class="num">–</div><div id="rs-melhor-n" class="rot"></div></div>
+      <div class="kpi"><div class="rot">Voltas</div><div id="rs-voltas" class="num">0</div></div>
+      <div class="kpi"><div class="rot">Vel. máx.</div><div class="num"><span id="rs-vmax">0</span><small class="u"> km/h</small></div></div>
+    </div>
+    <p id="rs-dica" class="aviso"></p>
+    <svg id="rs-mapa" class="mapa res-mapa" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Traçado da sessão. Toque no traçado para marcar a linha de chegada."></svg>
+    <div id="rs-escala" class="escala"><span>Melhor volta: lento</span><i></i><span>rápido</span></div>
+    <h2>Voltas</h2>
+    <ol id="rs-lista" class="voltas"></ol>
+    <div class="pilha" style="margin-top:18px">
+      <button id="rs-share" class="pri" type="button">Compartilhar no WhatsApp</button>
+      <button id="rs-copiar" class="sec" type="button">Copiar resultado</button>
+      <button id="rs-excluir" class="link" type="button">Excluir esta sessão</button>
+    </div>
+  </div>
+</section>
+
+<div id="dlg" class="dlg" hidden>
+  <div class="caixa" role="dialog" aria-modal="true" aria-labelledby="dlg-txt">
+    <p id="dlg-txt"></p>
+    <div class="acoes"><button id="dlg-nao" type="button">Cancelar</button><button id="dlg-sim" class="pri" type="button">OK</button></div>
+  </div>
+</div>
+<div id="toast" class="toast" hidden></div>
+
+<script>
+{
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// ---------- regras ----------
+const MIN_VOLTA = 15000;   // ms: cruzamento antes disso é ignorado (evita contar 2x)
+const GAP = 6000;          // ms sem leitura = sinal perdido, a volta em curso não vale
+const MEIA_LARG = 15;      // m: metade da largura da linha de chegada (pista + erro do GPS)
+const ACC_MAX = 60;        // m: leitura pior que isso é descartada (posição por antena, não GPS)
+const VEL_DEMO = 4;        // demonstração roda 4x mais rápido
+
+// ---------- armazenamento (só neste celular) ----------
+const K = {pistas:'kart.pistas.v1', sessoes:'kart.sessoes.v1', andamento:'kart.andamento.v1', atual:'kart.pistaAtual.v1'};
+const store = {
+  get(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch(e){ return d; } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch(e){ return false; } },
+  del(k){ try { localStorage.removeItem(k); } catch(e){} }
+};
+let pistas = store.get(K.pistas, null);
+if (!Array.isArray(pistas) || !pistas.length) pistas = [{id:'ingleses', nome:'Kartódromo dos Ingleses', linha:null}];
+let pistaId = store.get(K.atual, pistas[0].id);
+if (!pistas.some(p => p.id === pistaId)) pistaId = pistas[0].id;
+let sessoes = store.get(K.sessoes, []);
+if (!Array.isArray(sessoes)) sessoes = [];
+const salvarPistas = () => store.set(K.pistas, pistas);
+function salvarSessoes(){ while (!store.set(K.sessoes, sessoes) && sessoes.length > 1) sessoes.pop(); }
+const pistaAtual = () => pistas.find(p => p.id === pistaId);
+
+// sessão que ficou aberta (navegador fechou no meio): vai para o histórico
+{
+  const pend = store.get(K.andamento, null);
+  if (pend && Array.isArray(pend.pts) && pend.pts.length >= 2 && !sessoes.some(s => s.id === pend.id)) {
+    pend.recuperada = true; sessoes.unshift(pend); salvarSessoes();
+  }
+  store.del(K.andamento);
+}
+
+// ---------- formatação ----------
+function fmtT(ms, dec = 2){
+  if (ms == null || !isFinite(ms)) return '–';
+  const f = 10 ** dec, u = Math.round(ms / 1000 * f), m = Math.floor(u / (60 * f)), r = u - m * 60 * f, s = Math.floor(r / f);
+  return m + ':' + String(s).padStart(2, '0') + (dec ? ',' + String(r - s * f).padStart(dec, '0') : '');
+}
+const fmtD = ms => ms == null ? '–' : (ms < 0 ? '−' : '+') + (Math.abs(ms) / 1000).toFixed(2).replace('.', ',');
+const fmtData = ms => new Date(ms).toLocaleString('pt-BR', {day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'});
+const kmh = v => Math.round((v || 0) * 3.6);
+
+// ---------- geometria ----------
+const RT = 6371008.8, RAD = Math.PI / 180;
+function projetor(ref){
+  const k = Math.cos(ref.lat * RAD);
+  return {
+    to: (lat, lon) => ({x: (lon - ref.lon) * RAD * RT * k, y: (lat - ref.lat) * RAD * RT}),
+    from: (x, y) => ({lat: ref.lat + y / (RAD * RT), lon: ref.lon + x / (RAD * RT * k)})
+  };
+}
+function fazerLinha(linha, P){
+  const c = P.to(linha.lat, linha.lon), d = {x: Math.cos(linha.hdg), y: Math.sin(linha.hdg)};
+  return {c, d, n: {x: -d.y, y: d.x}, half: MEIA_LARG};
+}
+// cruzou a linha no sentido da pista entre a e b? devolve o instante interpolado
+function cruzou(L, a, b){
+  const sa = (a.x - L.c.x) * L.d.x + (a.y - L.c.y) * L.d.y;
+  const sb = (b.x - L.c.x) * L.d.x + (b.y - L.c.y) * L.d.y;
+  if (!(sa < 0 && sb >= 0)) return null;
+  const f = sa / (sa - sb), x = a.x + f * (b.x - a.x), y = a.y + f * (b.y - a.y);
+  if (Math.abs((x - L.c.x) * L.n.x + (y - L.c.y) * L.n.y) > L.half) return null;
+  return {t: a.t + f * (b.t - a.t), x, y};
+}
+function velCalc(xy, i){
+  const a = xy[Math.max(0, i - 1)], b = xy[Math.min(xy.length - 1, i + 1)], dt = (b.t - a.t) / 1000;
+  return dt > 0 && dt * 1000 <= GAP * 2 ? Math.hypot(b.x - a.x, b.y - a.y) / dt : 0;
+}
+function pontosXY(pts, P){
+  const xy = pts.map(p => { const q = P.to(p[1], p[2]); return {x: q.x, y: q.y, t: p[0], v: p[3]}; });
+  for (let i = 0; i < xy.length; i++) if (!(xy[i].v >= 0)) xy[i].v = velCalc(xy, i);
+  return xy;
+}
+// volta = do cruzamento ini (ini.i = 1º ponto depois dele) até o cruzamento fim (entre iFim-1 e iFim)
+function montarVolta(xy, ini, fim, iFim){
+  const tr = [{x: ini.x, y: ini.y, e: 0, v: xy[ini.i] ? xy[ini.i].v : 0}];
+  let vmax = 0;
+  for (let j = ini.i; j < iFim; j++){
+    const p = xy[j];
+    tr.push({x: p.x, y: p.y, e: p.t - ini.t, v: p.v});
+    if (p.v > vmax && p.v < 45) vmax = p.v;
+  }
+  tr.push({x: fim.x, y: fim.y, e: fim.t - ini.t, v: tr[tr.length - 1].v});
+  return {tempo: fim.t - ini.t, vmax, trace: tr, ini: ini.t};
+}
+function analisar(pts, linha){
+  if (!pts || pts.length < 2) return {xy: [], voltas: [], L: null};
+  const P = projetor({lat: pts[0][1], lon: pts[0][2]}), xy = pontosXY(pts, P);
+  const L = linha ? fazerLinha(linha, P) : null, voltas = [];
+  if (L){
+    let ult = null;
+    for (let i = 1; i < xy.length; i++){
+      const a = xy[i - 1], b = xy[i];
+      if (b.t - a.t > GAP){ ult = null; continue; }
+      const c = cruzou(L, a, b);
+      if (!c || (ult && c.t - ult.t < MIN_VOLTA)) continue;
+      if (ult) voltas.push(montarVolta(xy, ult, c, i));
+      ult = {...c, i};
+    }
+  }
+  voltas.forEach((v, k) => v.n = k + 1);
+  return {xy, voltas, L};
+}
+const melhorDe = vs => vs.reduce((m, v) => !m || v.tempo < m.tempo ? v : m, null);
+// posição atual comparada com o mesmo ponto da melhor volta -> tempo da melhor ali
+function casar(tr, p, hint){
+  let best = null, bd = Infinity;
+  const i0 = Math.max(0, hint - 3), i1 = Math.min(tr.length - 2, hint + 25);
+  for (let j = i0; j <= i1; j++){
+    const a = tr[j], b = tr[j + 1], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    let u = l2 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2 : 0;
+    u = Math.max(0, Math.min(1, u));
+    const d = (p.x - a.x - u * dx) ** 2 + (p.y - a.y - u * dy) ** 2;
+    if (d < bd){ bd = d; best = {idx: j, e: a.e + u * (b.e - a.e)}; }
+  }
+  return bd <= 40 * 40 ? best : null;
+}
+
+// ---------- mapa ----------
+const STOPS = [[59,130,246],[250,204,21],[239,68,68]];
+function corVel(t){
+  t = Math.max(0, Math.min(1, t || 0));
+  const s = t * 2, i = Math.min(1, Math.floor(s)), u = s - i, a = STOPS[i], b = STOPS[i + 1];
+  return 'rgb(' + a.map((c, k) => Math.round(c + (b[k] - c) * u)).join(',') + ')';
+}
+function desenharMapa(svg, o){
+  const xy = o.xy || [];
+  if (!xy.length){ svg.innerHTML = ''; svg.removeAttribute('viewBox'); return; }
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of xy){ if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, w0 = Math.max(60, x1 - x0), h0 = Math.max(60, y1 - y0);
+  const pad = Math.max(w0, h0) * 0.07, w = w0 + 2 * pad, h = h0 + 2 * pad;
+  svg.setAttribute('viewBox', `${(cx - w / 2).toFixed(1)} ${(-cy - h / 2).toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}`);
+  const sw = Math.max(w, h) / 160, P = p => p.x.toFixed(1) + ',' + (-p.y).toFixed(1);
+  let s = `<polyline points="${xy.map(P).join(' ')}" fill="none" stroke="#3a3a42" stroke-width="${(sw * 2.2).toFixed(2)}" stroke-linejoin="round" stroke-linecap="round"/>`;
+  if (o.volta){
+    const tr = o.volta.trace, vs = tr.map(p => p.v || 0), vmin = Math.min(...vs), vmax = Math.max(...vs);
+    for (let j = 0; j < tr.length - 1; j++){
+      const a = tr[j], b = tr[j + 1];
+      s += `<line x1="${a.x.toFixed(1)}" y1="${(-a.y).toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${(-b.y).toFixed(1)}" stroke="${corVel(((a.v + b.v) / 2 - vmin) / ((vmax - vmin) || 1))}" stroke-width="${(sw * 2.8).toFixed(2)}" stroke-linecap="round"/>`;
+    }
+  }
+  if (o.L){
+    const L = o.L, a = {x: L.c.x + L.n.x * L.half, y: L.c.y + L.n.y * L.half}, b = {x: L.c.x - L.n.x * L.half, y: L.c.y - L.n.y * L.half};
+    const ln = `x1="${a.x.toFixed(1)}" y1="${(-a.y).toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${(-b.y).toFixed(1)}" stroke-width="${(sw * 3).toFixed(2)}"`;
+    s += `<line ${ln} stroke="#f4f4f5"/><line ${ln} stroke="#0a0a0b" stroke-dasharray="${(sw * 3).toFixed(2)} ${(sw * 3).toFixed(2)}"/>`;
+  }
+  if (o.ponto) s += `<circle cx="${o.ponto.x.toFixed(1)}" cy="${(-o.ponto.y).toFixed(1)}" r="${(sw * 4.5).toFixed(2)}" fill="#ffd60a" stroke="#0a0a0b" stroke-width="${sw.toFixed(2)}"/>`;
+  svg.innerHTML = s;
+}
+
+// ---------- pista de demonstração (traçado inventado, não é a pista real) ----------
+let _demo = null;
+function demoBase(){
+  if (_demo) return _demo;
+  const C = [[0,0],[90,0],[170,0],[215,25],[205,70],[150,75],[110,95],[120,140],[175,150],[230,175],[240,230],[190,255],[120,240],[60,250],[10,215],[20,160],[-20,120],[-50,70],[-40,20]];
+  const n = C.length, raw = [];
+  for (let i = 0; i < n; i++){
+    const p0 = C[(i - 1 + n) % n], p1 = C[i], p2 = C[(i + 1) % n], p3 = C[(i + 2) % n];
+    for (let k = 0; k < 20; k++){
+      const t = k / 20, t2 = t * t, t3 = t2 * t;
+      raw.push([0, 1].map(d => 0.5 * (2 * p1[d] + (-p0[d] + p2[d]) * t + (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * t2 + (-p0[d] + 3 * p1[d] - 3 * p2[d] + p3[d]) * t3)));
+    }
+  }
+  const seg = []; let tot = 0;
+  for (let i = 0; i < raw.length; i++){ const a = raw[i], b = raw[(i + 1) % raw.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); seg.push(l); tot += l; }
+  const N = Math.round(tot / 2), ds = tot / N, pts = [];
+  let i = 0, s0 = 0;
+  for (let k = 0; k < N; k++){
+    const s = k * ds;
+    while (i < seg.length - 1 && s0 + seg[i] < s){ s0 += seg[i]; i++; }
+    const a = raw[i], b = raw[(i + 1) % raw.length], u = seg[i] ? (s - s0) / seg[i] : 0;
+    pts.push({x: a[0] + u * (b[0] - a[0]), y: a[1] + u * (b[1] - a[1])});
+  }
+  // velocidade limitada pela curva, aceleração e frenagem (kart de aluguel)
+  const VMAX = 19.5, ALAT = 11, ACC = 2.6, BRK = 7;
+  const curv = pts.map((b, k) => {
+    const a = pts[(k - 1 + N) % N], c = pts[(k + 1) % N];
+    const cr = Math.abs((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x));
+    return 2 * cr / (Math.hypot(b.x - a.x, b.y - a.y) * Math.hypot(c.x - b.x, c.y - b.y) * Math.hypot(c.x - a.x, c.y - a.y) || 1);
+  });
+  const v = curv.map((_, k) => { let m = 0; for (let j = -3; j <= 3; j++) m += curv[(k + j + N) % N]; m /= 7; return Math.min(VMAX, Math.sqrt(ALAT / Math.max(m, 1e-6))); });
+  for (let r = 0; r < 2; r++){
+    for (let k = 0; k < N; k++){ const p = v[(k - 1 + N) % N]; v[k] = Math.min(v[k], Math.sqrt(p * p + 2 * ACC * ds)); }
+    for (let k = N - 1; k >= 0; k--){ const q = v[(k + 1) % N]; v[k] = Math.min(v[k], Math.sqrt(q * q + 2 * BRK * ds)); }
+  }
+  // linha de chegada na reta principal
+  let kL = 0, bd = Infinity;
+  pts.forEach((p, k) => { const d = (p.x - 110) ** 2 + p.y ** 2; if (d < bd){ bd = d; kL = k; } });
+  const A = pts[(kL - 2 + N) % N], B = pts[(kL + 2) % N], hdg = Math.atan2(B.y - A.y, B.x - A.x);
+  const P = projetor({lat: -27.5, lon: -48.5}), ll = P.from(pts[kL].x, pts[kL].y);
+  let e = 0; const trace = pts.map((p, k) => { const o = {x: p.x, y: p.y, v: v[k], e}; e += ds / ((v[k] + v[(k + 1) % N]) / 2) * 1000; return o; });
+  _demo = {pts, v, ds, N, tot, sLinha: kL * ds, P, pista: {id: 'demo', nome: 'Pista de demonstração', linha: {lat: ll.lat, lon: ll.lon, hdg}},
+           heroL: {c: pts[kL], d: {x: Math.cos(hdg), y: Math.sin(hdg)}, n: {x: -Math.sin(hdg), y: Math.cos(hdg)}, half: MEIA_LARG}, heroVolta: {trace}};
+  return _demo;
+}
+function amostraDemo(d, s, arr){
+  const f = ((s % d.tot) + d.tot) % d.tot / d.ds, k = Math.floor(f) % d.N, u = f - Math.floor(f), k2 = (k + 1) % d.N;
+  return arr === 'v' ? d.v[k] + u * (d.v[k2] - d.v[k]) : {x: d.pts[k].x + u * (d.pts[k2].x - d.pts[k].x), y: d.pts[k].y + u * (d.pts[k2].y - d.pts[k].y)};
+}
+const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+const getPista = id => id === 'demo' ? demoBase().pista : pistas.find(p => p.id === id);
+
+// ---------- telas ----------
+function mostrar(v){
+  for (const id of ['v-inicio', 'v-live', 'v-resumo']) $(id).hidden = id !== 'v-' + v;
+  window.scrollTo(0, 0);
+}
+let toastT = 0;
+function toast(txt){ const t = $('toast'); t.textContent = txt; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 2600); }
+function confirmar(txt, sim){
+  return new Promise(res => {
+    $('dlg-txt').textContent = txt; $('dlg-sim').textContent = sim || 'OK'; $('dlg').hidden = false; $('dlg-sim').focus();
+    const fim = r => { $('dlg').hidden = true; $('dlg-sim').onclick = $('dlg-nao').onclick = null; res(r); };
+    $('dlg-sim').onclick = () => fim(true); $('dlg-nao').onclick = () => fim(false);
+  });
+}
+
+// ---------- início ----------
+function renderInicio(){
+  const sel = $('in-pista');
+  sel.innerHTML = pistas.map(p => `<option value="${esc(p.id)}">${esc(p.nome)}</option>`).join('');
+  sel.value = pistaId;
+  const p = pistaAtual();
+  $('in-linha').innerHTML = p.linha
+    ? '<span class="ok">Linha de chegada marcada.</span> O tempo de volta aparece ao vivo.'
+    : '<span class="aviso">Linha de chegada ainda não marcada.</span> Grave uma sessão e marque no mapa no fim.';
+  $('in-apagar').hidden = !p.linha;
+  const ult = sessoes.find(s => s.pista === p.id && s.pts && s.pts.length > 1);
+  if (ult){
+    const an = analisar(ult.pts, p.linha), m = melhorDe(an.voltas);
+    desenharMapa($('in-mapa'), {xy: an.xy, L: an.L, volta: m});
+    $('in-mapa-rot').textContent = 'Sua última sessão em ' + p.nome + (m ? ' · melhor volta ' + fmtT(m.tempo) : '');
+  } else {
+    const d = demoBase();
+    desenharMapa($('in-mapa'), {xy: d.pts, L: d.heroL, volta: d.heroVolta});
+    $('in-mapa-rot').textContent = 'Pista de demonstração, colorida pela velocidade (azul lento, vermelho rápido). O traçado de ' + p.nome + ' aparece aqui depois da sua primeira sessão.';
+  }
+  $('in-hist').innerHTML = sessoes.map((s, i) => {
+    const pista = getPista(s.pista), an = analisar(s.pts, pista ? pista.linha : null), m = melhorDe(an.voltas), n = an.voltas.length;
+    return `<li><button type="button" data-i="${i}"><span>${esc(pista ? pista.nome : (s.pistaNome || 'Pista'))}</span><span class="t">${m ? fmtT(m.tempo) : '–'}</span><small>${fmtData(s.ini)} · ${n} ${n === 1 ? 'volta' : 'voltas'}${s.recuperada ? ' · recuperada' : ''}</small></button></li>`;
+  }).join('') || '<li class="mut">Nenhuma sessão ainda.</li>';
+}
+
+// ---------- sessão ao vivo ----------
+let live = null, wl = null;
+const relogio = () => live && live.demo ? live.t0Sim + (Date.now() - live.t0Real) * VEL_DEMO : Date.now();
+async function travarTela(){
+  try { if (navigator.wakeLock){ wl = await navigator.wakeLock.request('screen'); return true; } } catch(e){}
+  wl = null; return false;
+}
+function liberarTela(){ try { wl && wl.release(); } catch(e){} wl = null; }
+let faixaT = 0;
+function faixa(txt, ms){
+  const f = $('lv-faixa'); clearTimeout(faixaT);
+  if (!txt){ f.hidden = true; return; }
+  f.textContent = txt; f.hidden = false;
+  if (ms) faixaT = setTimeout(() => f.hidden = true, ms);
+}
+
+async function iniciar(demo){
+  const pista = demo ? demoBase().pista : pistaAtual();
+  const sess = {id: 's' + Date.now(), ini: Date.now(), pista: pista.id, pistaNome: pista.nome, demo: !!demo, pts: []};
+  live = {sess, pista, demo: !!demo, P: null, L: null, xy: [], ult: null, voltas: [], melhor: null, hint: 0, delta: null, ultFixReal: 0, acc: null, t0Real: Date.now(), t0Sim: Date.now()};
+  $('lv-pista').textContent = pista.nome;
+  $('lv-n').textContent = '–'; $('lv-tempo').textContent = '–:––,–'; $('lv-delta').textContent = '–'; $('lv-delta').className = 'num m';
+  $('lv-vel').textContent = '0'; $('lv-ultima').textContent = '–'; $('lv-melhor').textContent = '–';
+  $('lv-gps').textContent = demo ? 'Demonstração · 4× mais rápido' : 'GPS: procurando…';
+  $('lv-mapa').innerHTML = ''; $('lv-flash').hidden = true;
+  mostrar('live');
+  faixa(pista.linha ? 'Aguardando passar pela linha de chegada.' : 'Linha de chegada não marcada. Pode andar: no fim, toque no mapa para marcar e ver as voltas.');
+  live.timer = setInterval(tick, 100);
+  if (demo){ iniciarDemo(); return; }
+  if (!('geolocation' in navigator)){ faixa('Este navegador não dá acesso ao GPS.'); return; }
+  live.watch = navigator.geolocation.watchPosition(
+    pos => { const c = pos.coords; onFix(pos.timestamp || Date.now(), c.latitude, c.longitude, c.speed, c.accuracy); },
+    err => {
+      if (!live) return;
+      if (err.code === 1) faixa('Sem permissão de localização. No iPhone: Ajustes > Privacidade > Serviços de Localização > Safari: "Durante o uso". Depois recarregue a página.');
+      else $('lv-gps').innerHTML = '<span class="ruim">GPS: sem sinal</span>';
+    },
+    {enableHighAccuracy: true, maximumAge: 0, timeout: 20000}
+  );
+  if (!(await travarTela()) && live) toast('Deixe o bloqueio automático da tela em "Nunca" durante a sessão.');
+}
+
+function onFix(t, lat, lon, v, acc){
+  if (!live) return;
+  const s = live.sess, last = s.pts[s.pts.length - 1];
+  live.ultFixReal = Date.now(); live.acc = acc;
+  if (!live.demo) $('lv-gps').innerHTML = `GPS <b class="${acc <= 6 ? 'ok' : acc <= 15 ? 'aviso' : 'ruim'}">±${Math.round(acc)} m</b>`;
+  if (acc > ACC_MAX || (last && t <= last[0])) return;
+  if (!live.P){ live.P = projetor({lat, lon}); live.L = live.pista.linha ? fazerLinha(live.pista.linha, live.P) : null; }
+  const vv = v != null && v >= 0 ? v : -1;
+  s.pts.push([t, +lat.toFixed(7), +lon.toFixed(7), vv < 0 ? -1 : +vv.toFixed(2), Math.round(acc || 0)]);
+  const q = live.P.to(lat, lon), pt = {x: q.x, y: q.y, t, v: vv}, xy = live.xy;
+  xy.push(pt);
+  const n = xy.length;
+  if (pt.v < 0) pt.v = velCalc(xy, n - 1);
+  const prev = xy[n - 2];
+  if (prev && live.L){
+    if (t - prev.t > GAP){
+      if (live.ult){ live.ult = null; faixa('O GPS ficou sem sinal: essa volta não conta. A próxima começa na linha de chegada.', 6000); }
+    } else {
+      const c = cruzou(live.L, prev, pt);
+      if (c && (!live.ult || c.t - live.ult.t >= MIN_VOLTA)){
+        if (live.ult){
+          const vo = montarVolta(xy, live.ult, c, n - 1);
+          vo.n = live.voltas.length + 1; live.voltas.push(vo); novaVolta(vo);
+        } else faixa('Valendo! Volta 1.', 3000);
+        live.ult = {...c, i: n - 1}; live.hint = 0;
+        $('lv-n').textContent = live.voltas.length + 1;
+      }
+    }
+  }
+  live.delta = null;
+  if (live.melhor && live.ult){
+    const m = casar(live.melhor.trace, pt, live.hint);
+    if (m){ live.hint = m.idx; live.delta = (t - live.ult.t) - m.e; }
+  }
+  $('lv-vel').textContent = kmh(pt.v);
+  const d = $('lv-delta');
+  d.textContent = live.delta == null ? '–' : fmtD(live.delta);
+  d.className = 'num m' + (live.delta == null ? '' : live.delta <= 0 ? ' bom' : ' ruim');
+  desenharMapa($('lv-mapa'), {xy, L: live.L, ponto: pt});
+  if (!live.demo && s.pts.length % 10 === 0) store.set(K.andamento, s);
+}
+
+let flashT = 0;
+function novaVolta(vo){
+  const ant = live.melhor, recorde = !ant || vo.tempo < ant.tempo;
+  if (recorde) live.melhor = vo;
+  $('lv-ultima').textContent = fmtT(vo.tempo);
+  $('lv-melhor').textContent = fmtT(live.melhor.tempo);
+  $('fl-a').textContent = 'Volta ' + vo.n;
+  $('fl-t').textContent = fmtT(vo.tempo);
+  $('fl-d').textContent = !ant ? 'primeira volta' : recorde ? 'melhor volta' : fmtD(vo.tempo - ant.tempo);
+  $('fl-d').className = 'num fl-d ' + (!ant ? '' : recorde ? 'roxo' : 'ruim');
+  $('lv-flash').className = 'flash' + (recorde && ant ? ' top' : '');
+  $('lv-flash').hidden = false;
+  clearTimeout(flashT); flashT = setTimeout(() => $('lv-flash').hidden = true, 4000);
+}
+
+function tick(){
+  if (!live) return;
+  $('lv-tempo').textContent = live.ult ? fmtT(relogio() - live.ult.t, 1) : '–:––,–';
+  if (!live.demo && live.ultFixReal && Date.now() - live.ultFixReal > 4000) $('lv-gps').innerHTML = '<span class="ruim">GPS: sem sinal</span>';
+}
+
+function iniciarDemo(){
+  const d = demoBase(), sim = live.sim = {s: (d.sLinha - 110 + d.tot) % d.tot, volta: 0, fator: 1.05, t: live.t0Sim};
+  live.demoTimer = setInterval(() => {
+    if (!live) return;
+    const alvo = relogio();
+    while (sim.t + 1000 <= alvo){
+      for (let k = 0; k < 20; k++){
+        const a = sim.s, b = a + amostraDemo(d, a, 'v') / sim.fator * 0.05;
+        const passou = b >= d.sLinha && a < d.sLinha || (b >= d.tot && d.sLinha < b - d.tot);
+        sim.s = b >= d.tot ? b - d.tot : b;
+        if (passou){ sim.volta++; sim.fator = Math.max(0.995, 1.045 - 0.007 * sim.volta) + gauss() * 0.008; }
+      }
+      sim.t += 1000;
+      const q = amostraDemo(d, sim.s), ll = d.P.from(q.x + gauss() * 1.6, q.y + gauss() * 1.6);
+      onFix(sim.t, ll.lat, ll.lon, amostraDemo(d, sim.s, 'v') / sim.fator * (1 + gauss() * 0.02), 3 + Math.random() * 3);
+    }
+  }, 125);
+}
+
+let ultimaDemo = null;
+async function encerrar(){
+  if (!live) return;
+  if (!(await confirmar('Encerrar a sessão?', 'Encerrar'))) return;
+  if (!live) return;
+  clearInterval(live.timer); clearInterval(live.demoTimer);
+  if (live.watch != null) navigator.geolocation.clearWatch(live.watch);
+  liberarTela(); faixa(''); clearTimeout(flashT);
+  const s = live.sess, demo = live.demo;
+  live = null; store.del(K.andamento);
+  if (s.pts.length < 2){ toast('Sessão sem leituras de GPS suficientes.'); mostrar('inicio'); renderInicio(); return; }
+  if (demo) ultimaDemo = s; else { sessoes.unshift(s); if (sessoes.length > 30) sessoes.length = 30; salvarSessoes(); }
+  abrirResumo(s);
+}
+
+// ---------- resumo ----------
+let resumo = null;
+function abrirResumo(sess){
+  const pista = getPista(sess.pista) || {id: sess.pista, nome: sess.pistaNome || 'Pista', linha: null};
+  const an = analisar(sess.pts, pista.linha), vs = an.voltas, m = melhorDe(vs);
+  resumo = {sess, an, pista, melhor: m};
+  $('rs-pista').textContent = pista.nome;
+  $('rs-data').textContent = fmtData(sess.ini) + (sess.demo ? ' · demonstração' : '') + (sess.recuperada ? ' · recuperada' : '');
+  $('rs-melhor').textContent = m ? fmtT(m.tempo) : '–';
+  $('rs-melhor-n').textContent = m ? 'volta ' + m.n : '';
+  $('rs-voltas').textContent = vs.length;
+  $('rs-vmax').textContent = kmh(Math.max(0, ...an.xy.map(p => p.v).filter(v => v < 45)));
+  const dica = $('rs-dica');
+  if (!pista.linha){ dica.className = 'aviso'; dica.textContent = 'Toque no mapa, em cima do traçado, no ponto da linha de chegada. As voltas aparecem na hora.'; }
+  else if (!vs.length){ dica.className = 'aviso'; dica.textContent = 'Nenhuma volta completa com essa linha de chegada. Toque em outro ponto do traçado para mudar.'; }
+  else { dica.className = 'mut'; dica.textContent = 'Para mudar a linha de chegada, toque em outro ponto do traçado.'; }
+  desenharMapa($('rs-mapa'), {xy: an.xy, L: an.L, volta: m});
+  $('rs-escala').hidden = !m;
+  const max = Math.max(...vs.map(v => v.tempo));
+  $('rs-lista').innerHTML = vs.map(v => {
+    const top = v === m, w = vs.length > 1 ? 30 + 70 * (v.tempo - m.tempo) / ((max - m.tempo) || 1) : 100;
+    return `<li class="${top ? 'top' : ''}"><span class="n">${v.n}</span><span class="bar"><i style="width:${w.toFixed(1)}%"></i></span><span class="num t">${fmtT(v.tempo)}</span><span class="d">${top ? '<b>melhor</b>' : fmtD(v.tempo - m.tempo)}<br>${kmh(v.vmax)} km/h</span></li>`;
+  }).join('') || '<li class="vazio">Sem voltas completas ainda.</li>';
+  $('rs-excluir').hidden = !!sess.demo;
+  mostrar('resumo');
+}
+function textoResumo(){
+  const {sess, an, pista, melhor: m} = resumo;
+  const l = [pista.nome + ' – ' + fmtData(sess.ini)];
+  if (m) l.push('Melhor volta: ' + fmtT(m.tempo) + ' (volta ' + m.n + ')');
+  l.push('Voltas: ' + an.voltas.length + ' · Vel. máxima: ' + $('rs-vmax').textContent + ' km/h', '');
+  an.voltas.forEach(v => l.push(v.n + ') ' + fmtT(v.tempo) + (v === m ? ' ← melhor' : '')));
+  l.push('', 'Tempos medidos pelo GPS do celular.');
+  return l.join('\n');
+}
+$('rs-mapa').addEventListener('click', e => {
+  if (!resumo || !resumo.an.xy.length) return;
+  const svg = e.currentTarget, m = svg.getScreenCTM();
+  if (!m) return;
+  const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+  const q = pt.matrixTransform(m.inverse()), x = q.x, y = -q.y, xy = resumo.an.xy;
+  let bi = -1, bd = Infinity;
+  xy.forEach((p, i) => { const d = (p.x - x) ** 2 + (p.y - y) ** 2; if (d < bd){ bd = d; bi = i; } });
+  const a = xy[Math.max(0, bi - 2)], b = xy[Math.min(xy.length - 1, bi + 2)];
+  if (bi < 0 || (a.x === b.x && a.y === b.y)) return;
+  const p = resumo.sess.pts[bi], linha = {lat: p[1], lon: p[2], hdg: Math.atan2(b.y - a.y, b.x - a.x)};
+  if (resumo.sess.pista === 'demo') demoBase().pista.linha = linha;
+  else {
+    let pista = pistas.find(t => t.id === resumo.sess.pista);
+    if (!pista){ pista = {id: resumo.sess.pista, nome: resumo.sess.pistaNome || 'Pista', linha: null}; pistas.push(pista); }
+    pista.linha = linha; salvarPistas();
+  }
+  abrirResumo(resumo.sess);
+  toast(resumo.an.voltas.length ? 'Linha de chegada marcada: ' + resumo.an.voltas.length + ' voltas.' : 'Linha marcada, mas sem volta completa. Tente outro ponto.');
+});
+$('rs-share').addEventListener('click', async () => {
+  if (!resumo) return;
+  const t = textoResumo();
+  if (navigator.share){
+    try { await navigator.share({text: t}); return; } catch(e){ if (e && e.name === 'AbortError') return; }
+  }
+  location.href = 'https://wa.me/?text=' + encodeURIComponent(t);
+});
+$('rs-copiar').addEventListener('click', async () => {
+  if (!resumo) return;
+  try { await navigator.clipboard.writeText(textoResumo()); toast('Resultado copiado.'); } catch(e){ toast('Não deu para copiar neste navegador.'); }
+});
+$('rs-excluir').addEventListener('click', async () => {
+  if (!resumo || !(await confirmar('Excluir esta sessão? Não tem como desfazer.', 'Excluir'))) return;
+  sessoes = sessoes.filter(s => s !== resumo.sess); salvarSessoes(); resumo = null;
+  mostrar('inicio'); renderInicio();
+});
+$('rs-voltar').addEventListener('click', () => { resumo = null; mostrar('inicio'); renderInicio(); });
+
+// ---------- eventos do início ----------
+$('in-pista').addEventListener('change', e => { pistaId = e.target.value; store.set(K.atual, pistaId); renderInicio(); });
+$('in-nova').addEventListener('click', () => { $('in-nova-box').hidden = false; $('in-nova-nome').focus(); });
+$('in-nova-box').addEventListener('submit', e => {
+  e.preventDefault();
+  const nome = $('in-nova-nome').value.trim();
+  if (!nome) return;
+  const p = {id: 'p' + Date.now(), nome, linha: null};
+  pistas.push(p); pistaId = p.id; salvarPistas(); store.set(K.atual, pistaId);
+  $('in-nova-nome').value = ''; $('in-nova-box').hidden = true; renderInicio();
+});
+$('in-apagar').addEventListener('click', async () => {
+  const p = pistaAtual();
+  if (!(await confirmar('Apagar a linha de chegada de ' + p.nome + '? Depois é só marcar de novo no mapa de uma sessão.', 'Apagar'))) return;
+  p.linha = null; salvarPistas(); renderInicio();
+});
+$('in-comecar').addEventListener('click', () => iniciar(false));
+$('in-demo').addEventListener('click', () => iniciar(true));
+$('in-hist').addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (b) abrirResumo(sessoes[+b.dataset.i]); });
+$('lv-encerrar').addEventListener('click', encerrar);
+$('lv-flash').addEventListener('click', () => $('lv-flash').hidden = true);
+document.addEventListener('visibilitychange', () => {
+  if (!live || live.demo) return;
+  if (document.visibilityState === 'visible'){ travarTela(); }
+  else store.set(K.andamento, live.sess);
+});
+addEventListener('pagehide', () => { if (live && !live.demo) store.set(K.andamento, live.sess); });
+
+renderInicio();
+}
+</script>
+</body>
+</html>
